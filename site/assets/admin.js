@@ -1,0 +1,1222 @@
+(function () {
+  const {
+    DEPOTS,
+    FUELS,
+    HOUR_STATUS,
+    LOCAL_BUNDLE_KEY,
+    LOCAL_SOURCE_KEY,
+    LOCAL_CLIENTS_KEY,
+    LOCAL_GATEWAY_KEY,
+    LOCAL_DRAFTS_KEY,
+    ADMIN_BRIDGE_KEY,
+    getBeijingNow,
+    formatDateCn,
+    normalizeHours,
+    createEmptyDaySchedule,
+    buildShareText,
+    showToast,
+    escapeHtml
+  } = window.OilCommon;
+
+  const {
+    encryptWithPassword,
+    decryptWithPassword,
+    encryptPublishedBundle
+  } = window.OilCrypto;
+
+  const { parseExcelArrayBuffer } = window.OilXlsxReader;
+  const { parseNoticeDocument } = window.OilDocReader;
+
+  const CONN_STORAGE_KEY = 'oil_schedule_gh_conn_v3';
+
+  const DEFAULT_DEMO_CLIENTS = [
+    {
+      id: 'a_super_1',
+      displayName: '总调度管理员',
+      username: 'admin',
+      password: 'Admin@2026',
+      role: 'admin',
+      remark: '默认管理员账号（登录后自动进入管理后台，无需 GitHub）',
+      enabled: true
+    },
+    {
+      id: 'c_demo_1',
+      displayName: '宁波顺达物流',
+      username: 'kehu1',
+      password: '123456',
+      role: 'customer',
+      remark: '只读客户1（可在管理台修改密码或停用）',
+      enabled: true
+    },
+    {
+      id: 'c_demo_2',
+      displayName: '杭州华通油运',
+      username: 'kehu2',
+      password: '123456',
+      role: 'customer',
+      remark: '只读客户2（可用来测试单独踢出）',
+      enabled: true
+    }
+  ];
+
+  // 与真实《工作簿2.xlsx》完全一致的示例数据
+  function buildDefaultDemoSource() {
+    const today = getBeijingNow(0).dateStr;
+    const tomorrow = getBeijingNow(1).dateStr;
+    const makeDayFromPattern = (dateStr, publishedAt, announcement, patterns) => {
+      const decode = (str) =>
+        str.split('').map((ch) => ({ N: 'normal', W: 'warning', S: 'stopped', O: 'off' }[ch] || 'off'));
+      return {
+        date: dateStr,
+        publishedAt,
+        announcement,
+        depots: {
+          ningbo: {
+            name: '宁波海能库',
+            fuels: {
+              diesel: { hours: decode(patterns.nb_d), note: '' },
+              gas92: { hours: decode(patterns.nb_92), note: '' },
+              gas95: { hours: decode(patterns.nb_95), note: '' }
+            }
+          },
+          taicang: {
+            name: '太仓阳鸿库',
+            fuels: {
+              diesel: { hours: decode(patterns.tc_d), note: '' },
+              gas92: { hours: decode(patterns.tc_92), note: '' },
+              gas95: { hours: decode(patterns.tc_95), note: '' }
+            }
+          },
+          hangzhou: {
+            name: '杭州梁运库',
+            fuels: {
+              diesel: { hours: decode(patterns.hz_d), note: '' },
+              gas92: { hours: decode(patterns.hz_92), note: '' },
+              gas95: { hours: decode(patterns.hz_95), note: '' }
+            }
+          }
+        }
+      };
+    };
+
+    return {
+      siteTitle: '油库提货时间查询',
+      publishTimeText: '15:00',
+      updatedAt: `${today} 15:00:00`,
+      notices: [
+        {
+          id: 'n_demo_1',
+          title: '关于油库提货报备及安全入场的温馨提示',
+          content:
+            '各位合作客户：\n1. 请所有提货车辆提前30分钟完成进库预约报备，凭有效提货单按作业时段有序入场。\n2. 如遇当日油库临时卸船停发或库存预警，本页面将第一时间更新当日时段并在下方发布最新调度通知。',
+          sourceFile: '',
+          pinned: true,
+          publishedAt: `${today} 08:30:00`
+        }
+      ],
+      schedules: {
+        [today]: makeDayFromPattern(
+          today,
+          `${today} 08:00:00`,
+          '请各位提货车辆核对逐小时作业时段，合理安排进库时间。',
+          {
+            nb_d: 'OOOOONNNNNNNNNNNNNNNNNNN',
+            nb_92: 'OOOOONNNNNNNNNNNNNNNNNNN',
+            nb_95: 'OOOOONNNNWWWWNNNNNNNNNNN',
+            tc_d: 'NNNNNNNNNNNNNNNNNNNNNNNN',
+            tc_92: 'NNNNNNNNNNNNNNNNNNNNNNNN',
+            tc_95: 'NNNNNNNNSSSSSSNNNNNNNNNN',
+            hz_d: 'OOOOOONNNNNNNNNNNOOOOOOO',
+            hz_92: 'OOOOOONNNNNNNNNNNOOOOOOO',
+            hz_95: 'OOOOOONNNNNNNNNNNOOOOOOO'
+          }
+        ),
+        [tomorrow]: makeDayFromPattern(
+          tomorrow,
+          `${today} 15:00:00`,
+          '已按《工作簿2.xlsx》导入次日 24 小时发货计划，太仓阳鸿库柴油 10:00 起卸船停发。',
+          {
+            nb_d: 'OOOOONNNNNNNNNNNNNNNNNNN',
+            nb_92: 'OOOOONWWWWNNNNNNNNNNNNNN',
+            nb_95: 'OOOOONNNNNNNNNNNNNNNNNNN',
+            tc_d: 'NNNNNNWWWWSSSSSSSSSSSSSS',
+            tc_92: 'NNNNNNNNNNNNNNNNNNNNNNNN',
+            tc_95: 'NNNNNNNNNNNNNNNNNNNNNNNN',
+            hz_d: 'OOOOOOSSSSSSNNNNNOOOOOOO',
+            hz_92: 'OOOOOONNNNNNNNNNNOOOOOOO',
+            hz_95: 'OOOOOOSSSNNNNNNNNOOOOOOO'
+          }
+        )
+      }
+    };
+  }
+
+  const state = {
+    sourceData: null,
+    clients: [],
+    currentDate: getBeijingNow(1).dateStr,
+    editingSchedule: null,
+    activeBrush: 'normal',
+    isPainting: false,
+    editingNoticeId: '',
+    noticeSourceFile: ''
+  };
+
+  // ==================== UTF-8 Base64 工具 ====================
+  function utf8ToBase64(str) {
+    const bytes = new TextEncoder().encode(str);
+    let binary = '';
+    bytes.forEach((b) => {
+      binary += String.fromCharCode(b);
+    });
+    return btoa(binary);
+  }
+
+  function base64ToUtf8(b64) {
+    const clean = String(b64 || '').replace(/\s/g, '');
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  }
+
+  // ==================== 连接配置 ====================
+  function getConn() {
+    return {
+      repo: document.getElementById('ghRepo').value.trim(),
+      branch: document.getElementById('ghBranch').value.trim() || 'main',
+      token: document.getElementById('ghToken').value.trim(),
+      masterKey: document.getElementById('masterKey').value.trim()
+    };
+  }
+
+  function hasGitHubConn() {
+    const c = getConn();
+    return Boolean(c.repo && c.repo.includes('/') && c.token);
+  }
+
+  function loadConnFromStorage() {
+    // 1. 优先从统一登录页解密出的管理员会话中自动加载（同事免填 Token）
+    let fromBridge = false;
+    try {
+      const bridgeRaw = sessionStorage.getItem(ADMIN_BRIDGE_KEY);
+      if (bridgeRaw) {
+        const bridge = JSON.parse(bridgeRaw);
+        document.getElementById('adminOperatorName').textContent = bridge.displayName || bridge.username || '管理员';
+        if (bridge.adminSecrets) {
+          const s = bridge.adminSecrets;
+          if (s.repo) document.getElementById('ghRepo').value = s.repo;
+          if (s.branch) document.getElementById('ghBranch').value = s.branch;
+          if (s.token) document.getElementById('ghToken').value = s.token;
+          if (s.masterKey) document.getElementById('masterKey').value = s.masterKey;
+          fromBridge = Boolean(s.repo && s.token);
+        }
+      }
+    } catch (e) {
+      // ignore
+    }
+
+    // 2. 若会话里没有云端配置（如首次初始化阶段），回退读取本机缓存
+    if (!fromBridge) {
+      try {
+        const raw = localStorage.getItem(CONN_STORAGE_KEY);
+        if (raw) {
+          const c = JSON.parse(raw);
+          if (c.repo && !document.getElementById('ghRepo').value) document.getElementById('ghRepo').value = c.repo;
+          if (c.branch) document.getElementById('ghBranch').value = c.branch;
+          if (c.token && !document.getElementById('ghToken').value) document.getElementById('ghToken').value = c.token;
+          if (c.masterKey) document.getElementById('masterKey').value = c.masterKey;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+    updateConnBadge();
+  }
+
+  function updateConnBadge() {
+    const badge = document.getElementById('connBadge');
+    if (hasGitHubConn()) {
+      badge.textContent = '已自动连接云端发布通道';
+      badge.className = 'status-badge badge-normal';
+    } else {
+      badge.textContent = '本地演练模式（尚未绑定云端仓库）';
+      badge.className = 'status-badge badge-limited';
+    }
+  }
+
+  // ==================== GitHub Contents API ====================
+  async function ghGetFile(path) {
+    const { repo, branch, token } = getConn();
+    const url = `https://api.github.com/repos/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`;
+    const res = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json'
+      }
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.message || `读取失败 (${res.status})`);
+    }
+    const json = await res.json();
+    return {
+      sha: json.sha,
+      content: base64ToUtf8(json.content)
+    };
+  }
+
+  async function ghPutFile(path, contentStr, commitMessage) {
+    const { repo, branch, token } = getConn();
+    const existing = await ghGetFile(path);
+    const url = `https://api.github.com/repos/${repo}/contents/${path}`;
+    const body = {
+      message: commitMessage,
+      content: utf8ToBase64(contentStr),
+      branch
+    };
+    if (existing && existing.sha) {
+      body.sha = existing.sha;
+    }
+
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.message || `写入失败 (${res.status})`);
+    }
+    return res.json();
+  }
+
+  function setBusy(isBusy) {
+    ['btnSaveDraft', 'btnPublishNow', 'btnLoadCloud', 'btnSyncClients', 'btnPublishNotice'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = isBusy;
+    });
+  }
+
+  // ==================== 本地 / 云端数据加载 ====================
+  function loadLocalDemoState() {
+    try {
+      const srcRaw = localStorage.getItem(LOCAL_SOURCE_KEY);
+      state.sourceData = srcRaw ? JSON.parse(srcRaw) : buildDefaultDemoSource();
+    } catch (e) {
+      state.sourceData = buildDefaultDemoSource();
+    }
+
+    try {
+      const cliRaw = localStorage.getItem(LOCAL_CLIENTS_KEY);
+      state.clients = cliRaw ? JSON.parse(cliRaw) : JSON.parse(JSON.stringify(DEFAULT_DEMO_CLIENTS));
+    } catch (e) {
+      state.clients = JSON.parse(JSON.stringify(DEFAULT_DEMO_CLIENTS));
+    }
+
+    renderClientList();
+    renderAdminNotices();
+  }
+
+  async function loadCloudState() {
+    const { masterKey } = getConn();
+    if (!hasGitHubConn()) {
+      showToast('请先填写 GitHub 仓库与 Token，再点同步云端');
+      return;
+    }
+    if (!masterKey) {
+      showToast('请填写系统主加密密钥');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const [srcFile, cliFile] = await Promise.all([
+        ghGetFile('vault/published-source.enc.json'),
+        ghGetFile('vault/clients.enc.json')
+      ]);
+
+      if (srcFile) {
+        state.sourceData = await decryptWithPassword(JSON.parse(srcFile.content), masterKey);
+      } else {
+        state.sourceData = buildDefaultDemoSource();
+      }
+
+      if (cliFile) {
+        const parsedClients = await decryptWithPassword(JSON.parse(cliFile.content), masterKey);
+        const list = Array.isArray(parsedClients.accounts)
+          ? parsedClients.accounts
+          : Array.isArray(parsedClients.clients)
+            ? parsedClients.clients
+            : [];
+        state.clients = list.map((c) => Object.assign({ role: 'customer' }, c));
+      } else {
+        state.clients = JSON.parse(JSON.stringify(DEFAULT_DEMO_CLIENTS));
+      }
+
+      renderClientList();
+      renderAdminNotices();
+      await loadScheduleForDate(state.currentDate);
+      showToast(`已成功解密同步云端数据（当前 ${state.clients.length} 个客户账号）`);
+    } catch (err) {
+      alert(`同步云端失败：${err.message}\n\n请检查仓库名、Token 权限，以及主加密密钥是否正确。`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ==================== 24 小时交互涂色表渲染 ====================
+  function normalizeScheduleObj(raw, dateStr) {
+    const base = createEmptyDaySchedule(dateStr);
+    if (!raw) return base;
+    base.publishedAt = raw.publishedAt || '';
+    base.announcement = raw.announcement || '';
+    DEPOTS.forEach((d) => {
+      const srcDepot = raw.depots && raw.depots[d.id];
+      if (!srcDepot) return;
+      base.depots[d.id].name = srcDepot.name || d.name;
+      FUELS.forEach((f) => {
+        const srcFuel = srcDepot.fuels && srcDepot.fuels[f.id];
+        base.depots[d.id].fuels[f.id] = {
+          hours: normalizeHours(srcFuel),
+          note: (srcFuel && srcFuel.note) || ''
+        };
+      });
+    });
+    return base;
+  }
+
+  function renderEditor(schedule) {
+    state.editingSchedule = normalizeScheduleObj(schedule, state.currentDate);
+    document.getElementById('editAnnouncement').value = state.editingSchedule.announcement || '';
+
+    const topHeaders = DEPOTS.map((d) => {
+      const name = state.editingSchedule.depots[d.id].name || d.name;
+      return `<th class="th-depot" colspan="3">${escapeHtml(name)}</th>`;
+    }).join('');
+
+    const subHeaders = DEPOTS.map((d) =>
+      FUELS.map(
+        (f) =>
+          `<th title="点击整列填充当前画笔" class="col-fill-header" data-depot="${d.id}" data-fuel="${f.id}" style="cursor:pointer;">${escapeHtml(f.name)}</th>`
+      ).join('')
+    ).join('');
+
+    const rowsHtml = [];
+    for (let h = 0; h < 24; h += 1) {
+      const cells = DEPOTS.map((d) =>
+        FUELS.map((f) => {
+          const stKey = state.editingSchedule.depots[d.id].fuels[f.id].hours[h] || 'off';
+          const stMeta = HOUR_STATUS[stKey] || HOUR_STATUS.off;
+          return `<td class="matrix-cell editable ${stMeta.cellClass}" data-depot="${d.id}" data-fuel="${f.id}" data-hour="${h}">${escapeHtml(stMeta.short)}</td>`;
+        }).join('')
+      ).join('');
+      rowsHtml.push(`
+        <tr>
+          <td class="col-hour">${h}:00-${h + 1}:00</td>
+          ${cells}
+        </tr>
+      `);
+    }
+
+    document.getElementById('editorContainer').innerHTML = `
+      <div style="font-size: 12px; color: #64748b; margin-bottom: 8px;">
+        提示：在上方选好画笔后，<strong>点击或按住拖动</strong>单元格即可涂改状态；点击列头（柴油/92#/95#）可一键整列填充。
+      </div>
+      <div class="matrix-scroll">
+        <table class="matrix-table" id="paintMatrixTable">
+          <thead>
+            <tr>
+              <th rowspan="2" class="col-hour">${escapeHtml(state.currentDate.slice(5))}</th>
+              ${topHeaders}
+            </tr>
+            <tr>${subHeaders}</tr>
+          </thead>
+          <tbody>${rowsHtml.join('')}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function paintCell(td) {
+    if (!td || !td.classList.contains('editable')) return;
+    const depotId = td.dataset.depot;
+    const fuelId = td.dataset.fuel;
+    const hour = Number(td.dataset.hour);
+    const brush = state.activeBrush;
+    const stMeta = HOUR_STATUS[brush] || HOUR_STATUS.off;
+
+    state.editingSchedule.depots[depotId].fuels[fuelId].hours[hour] = brush;
+    td.className = `matrix-cell editable ${stMeta.cellClass}`;
+    td.textContent = stMeta.short;
+  }
+
+  function collectScheduleFromForm() {
+    const cloned = JSON.parse(JSON.stringify(state.editingSchedule || createEmptyDaySchedule(state.currentDate)));
+    cloned.date = state.currentDate;
+    cloned.announcement = document.getElementById('editAnnouncement').value.trim();
+    return cloned;
+  }
+
+  async function loadScheduleForDate(dateStr) {
+    state.currentDate = dateStr;
+    document.getElementById('editDate').value = dateStr;
+    const hint = document.getElementById('draftStatusHint');
+    hint.textContent = '正在加载该日期排班...';
+
+    const { masterKey } = getConn();
+
+    if (hasGitHubConn() && masterKey) {
+      try {
+        const draftFile = await ghGetFile(`drafts/${dateStr}.enc.json`);
+        if (draftFile) {
+          const draftObj = await decryptWithPassword(JSON.parse(draftFile.content), masterKey);
+          renderEditor(draftObj);
+          hint.textContent = `已加载云端加密草稿（drafts/${dateStr}.enc.json），将在每日 15:00 自动发布。`;
+          return;
+        }
+      } catch (e) {
+        console.warn('读取云端加密草稿失败:', e);
+      }
+    } else {
+      try {
+        const localDrafts = JSON.parse(localStorage.getItem(LOCAL_DRAFTS_KEY) || '{}');
+        if (localDrafts[dateStr]) {
+          renderEditor(localDrafts[dateStr]);
+          hint.textContent = `已加载本机演练草稿（${dateStr}）。`;
+          return;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    const schedules = (state.sourceData && state.sourceData.schedules) || {};
+    if (schedules[dateStr]) {
+      renderEditor(JSON.parse(JSON.stringify(schedules[dateStr])));
+      hint.textContent = `当前正在编辑【已发布】的 ${formatDateCn(dateStr)} 排班数据。`;
+      return;
+    }
+
+    renderEditor(createEmptyDaySchedule(dateStr));
+    hint.textContent = `${formatDateCn(dateStr)} 暂无排班，可直接拖入 Excel 表格自动导入或点「套用当日排班」。`;
+  }
+
+  // ==================== Excel 文件导入处理 ====================
+  async function handleExcelFile(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.xlsx')) {
+      showToast('请上传 .xlsx 格式的 Excel 表格');
+      return;
+    }
+    try {
+      const ab = await file.arrayBuffer();
+      const parsed = await parseExcelArrayBuffer(ab);
+      if (parsed.date) {
+        state.currentDate = parsed.date;
+        document.getElementById('editDate').value = parsed.date;
+      }
+      renderEditor(parsed);
+      const dateTip = parsed.date ? `日期 ${parsed.date}，` : '未在 A1 检测到日期（请手动核对上方日期），';
+      document.getElementById('draftStatusHint').textContent =
+        `已成功解析《${file.name}》：${dateTip}识别 ${parsed._meta.parsedHourRows} 个时段、${parsed._meta.columnsMatched} 列油品、${parsed._meta.legendMatched} 种图例颜色。核对无误后请点击下方保存草稿或立即发布！`;
+      showToast(`导入成功！已解析 ${parsed._meta.parsedHourRows} 小时排班`);
+    } catch (err) {
+      alert(`解析 Excel 失败：${err.message}`);
+    }
+  }
+
+  // ==================== 调度通知（直接输入 / Word / TXT 导入） ====================
+  function renderAdminNotices() {
+    const list = Array.isArray(state.sourceData && state.sourceData.notices)
+      ? state.sourceData.notices
+      : [];
+    const countEl = document.getElementById('publishedNoticeCount');
+    if (countEl) countEl.textContent = String(list.length);
+
+    const container = document.getElementById('adminNoticeList');
+    if (!container) return;
+    if (list.length === 0) {
+      container.innerHTML = `<div style="text-align:center; padding: 18px; color:#94a3b8; font-size:13px;">暂无已发布的调度通知</div>`;
+      return;
+    }
+
+    container.innerHTML = list
+      .map(
+        (n) => `
+        <div class="admin-notice-row" data-notice-id="${escapeHtml(n.id)}">
+          <div class="admin-notice-head">
+            <div>
+              ${n.pinned ? '<span class="notice-pin-tag">置顶</span>' : ''}
+              <strong style="font-size: 14.5px;">${escapeHtml(n.title || '调度通知')}</strong>
+              <div style="font-size: 11.5px; color: #64748b; margin-top: 2px;">
+                发布于 ${escapeHtml(n.publishedAt || '--')}${n.sourceFile ? ` · 来源：${escapeHtml(n.sourceFile)}` : ''}
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; flex-shrink:0;">
+              <button class="btn btn-ghost btn-edit-notice" type="button" style="padding:5px 10px; font-size:12px;">编辑</button>
+              <button class="btn btn-ghost btn-pin-notice" type="button" style="padding:5px 10px; font-size:12px;">${n.pinned ? '取消置顶' : '置顶'}</button>
+              <button class="btn btn-danger-soft btn-del-notice" type="button" style="padding:5px 10px; font-size:12px;">删除</button>
+            </div>
+          </div>
+          <div class="admin-notice-preview">${escapeHtml(n.content || '')}</div>
+        </div>
+      `
+      )
+      .join('');
+  }
+
+  function resetNoticeForm() {
+    state.editingNoticeId = '';
+    state.noticeSourceFile = '';
+    document.getElementById('noticeTitleInput').value = '';
+    document.getElementById('noticeContentInput').value = '';
+    document.getElementById('noticePinnedChk').checked = true;
+    document.getElementById('btnPublishNotice').textContent = '立即加密发布此通知';
+  }
+
+  async function handleNoticeDocFile(file) {
+    if (!file) return;
+    try {
+      const ab = await file.arrayBuffer();
+      const parsed = await parseNoticeDocument(ab, file.name);
+      document.getElementById('noticeTitleInput').value = parsed.title;
+      document.getElementById('noticeContentInput').value = parsed.content;
+      state.noticeSourceFile = parsed.fileName;
+      showToast(`已导入《${file.name}》，核对后点「立即加密发布此通知」`);
+    } catch (err) {
+      alert(`文档导入失败：${err.message}`);
+    }
+  }
+
+  async function handlePublishNotice() {
+    const title = document.getElementById('noticeTitleInput').value.trim();
+    const content = document.getElementById('noticeContentInput').value.trim();
+    const pinned = document.getElementById('noticePinnedChk').checked;
+
+    if (!title) {
+      showToast('请填写通知标题');
+      return;
+    }
+    if (!content) {
+      showToast('请填写通知正文或上传 Word/TXT 文件');
+      return;
+    }
+
+    state.sourceData.notices = Array.isArray(state.sourceData.notices) ? state.sourceData.notices : [];
+    const nowStr = getBeijingNow(0).fullStr;
+
+    if (state.editingNoticeId) {
+      const existing = state.sourceData.notices.find((n) => n.id === state.editingNoticeId);
+      if (existing) {
+        existing.title = title;
+        existing.content = content;
+        existing.pinned = pinned;
+        existing.publishedAt = nowStr;
+        if (state.noticeSourceFile) existing.sourceFile = state.noticeSourceFile;
+      }
+    } else {
+      state.sourceData.notices.unshift({
+        id: `n_${Date.now()}`,
+        title,
+        content,
+        sourceFile: state.noticeSourceFile || '',
+        pinned,
+        publishedAt: nowStr
+      });
+      // 最多保留最近 20 条通知
+      if (state.sourceData.notices.length > 20) {
+        state.sourceData.notices = state.sourceData.notices.slice(0, 20);
+      }
+    }
+
+    const ok = await publishBundleAndVault({ commitReason: `notice: ${title.slice(0, 20)}` });
+    if (ok) {
+      renderAdminNotices();
+      resetNoticeForm();
+    }
+  }
+
+  // ==================== 账号与权限列表渲染（管理员 + 只读客户） ====================
+  function renderClientList() {
+    const activeCount = state.clients.filter((c) => c.enabled !== false).length;
+    document.getElementById('activeClientCountBadge').textContent = String(activeCount);
+
+    const container = document.getElementById('clientListContainer');
+    if (state.clients.length === 0) {
+      container.innerHTML = `<div style="text-align:center; padding: 28px; color:#94a3b8;">暂无账号，请在上方添加</div>`;
+      return;
+    }
+
+    // 管理员置顶，其次按启用状态排序
+    const sorted = state.clients.slice().sort((a, b) => {
+      const rDiff = (b.role === 'admin' ? 1 : 0) - (a.role === 'admin' ? 1 : 0);
+      if (rDiff !== 0) return rDiff;
+      return (b.enabled !== false ? 1 : 0) - (a.enabled !== false ? 1 : 0);
+    });
+
+    container.innerHTML = sorted
+      .map((c) => {
+        const isEnabled = c.enabled !== false;
+        const isAdmin = c.role === 'admin';
+        return `
+          <div class="client-item ${isEnabled ? '' : 'disabled'}" data-id="${escapeHtml(c.id)}">
+            <div>
+              <div class="client-info-main">
+                <strong style="font-size: 15px;">${escapeHtml(c.displayName)}</strong>
+                <span class="status-badge ${isAdmin ? 'badge-warning' : 'badge-off'}" style="${isAdmin ? 'background:#0c233b; color:#fff; border-color:#0c233b;' : ''}">
+                  ${isAdmin ? '管理员' : '只读客户'}
+                </span>
+                <span class="status-badge ${isEnabled ? 'badge-normal' : 'badge-stopped'}">
+                  ${isEnabled ? '已启用' : '已停用（不可登录）'}
+                </span>
+              </div>
+              <div class="client-meta-line">
+                账号：<code>${escapeHtml(c.username)}</code> ｜ 密码：<code>${escapeHtml(c.password)}</code>
+                ${c.remark ? ` ｜ ${escapeHtml(c.remark)}` : ''}
+              </div>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              <button class="btn btn-secondary btn-copy-cred" type="button" style="padding:6px 10px; font-size:12.5px;">复制登录凭据</button>
+              <button class="btn btn-ghost btn-edit-pass" type="button" style="padding:6px 10px; font-size:12.5px;">改密码</button>
+              <button class="btn btn-ghost btn-switch-role" type="button" style="padding:6px 10px; font-size:12.5px;">${isAdmin ? '降为客户' : '设为管理员'}</button>
+              <button class="btn ${isEnabled ? 'btn-danger-soft' : 'btn-success'} btn-toggle-client" type="button" style="padding:6px 10px; font-size:12.5px;">
+                ${isEnabled ? '停用踢出' : '重新启用'}
+              </button>
+              <button class="btn btn-danger-soft btn-del-client" type="button" style="padding:6px 10px; font-size:12.5px;">删除</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function generateRandomPassword() {
+    const chars = '23456789abcdefghjkmnpqrstuvwxyz';
+    const arr = new Uint8Array(8);
+    window.crypto.getRandomValues(arr);
+    return Array.from(arr)
+      .map((n) => chars[n % chars.length])
+      .join('');
+  }
+
+  // ==================== 统一加密发布核心（角色信封加密） ====================
+  async function publishBundleAndVault({ commitReason }) {
+    const activeAdmins = state.clients.filter((c) => c.enabled !== false && c.role === 'admin');
+    if (activeAdmins.length === 0) {
+      alert('必须至少保留 1 个启用状态的「管理员」账号，否则将无法再次进入管理后台！');
+      return false;
+    }
+
+    const nowStr = getBeijingNow(0).fullStr;
+    state.sourceData.updatedAt = nowStr;
+
+    const keys = Object.keys(state.sourceData.schedules || {}).sort();
+    if (keys.length > 10) {
+      keys.slice(0, keys.length - 10).forEach((oldKey) => {
+        delete state.sourceData.schedules[oldKey];
+      });
+    }
+
+    const conn = getConn();
+    const adminSecrets = {
+      repo: conn.repo,
+      branch: conn.branch,
+      token: conn.token,
+      masterKey: conn.masterKey
+    };
+
+    const encBundle = await encryptPublishedBundle(state.sourceData, state.clients, adminSecrets);
+
+    if (!hasGitHubConn()) {
+      localStorage.setItem(LOCAL_SOURCE_KEY, JSON.stringify(state.sourceData));
+      localStorage.setItem(LOCAL_CLIENTS_KEY, JSON.stringify(state.clients));
+      localStorage.setItem(LOCAL_GATEWAY_KEY, JSON.stringify(adminSecrets));
+      localStorage.setItem(LOCAL_BUNDLE_KEY, JSON.stringify(encBundle));
+      showToast(`本机演练已重新加密（共 ${encBundle.activeCount} 个有效账号），可去登录页实测！`);
+      return true;
+    }
+
+    if (!conn.masterKey) {
+      alert('请先展开「云端连接配置」填写系统主加密密钥再发布到 GitHub！');
+      return false;
+    }
+
+    setBusy(true);
+    try {
+      const encClientsVault = await encryptWithPassword(
+        {
+          updatedAt: nowStr,
+          adminGateway: {
+            repo: conn.repo,
+            branch: conn.branch,
+            token: conn.token
+          },
+          accounts: state.clients,
+          clients: state.clients
+        },
+        conn.masterKey
+      );
+      const encSourceVault = await encryptWithPassword(state.sourceData, conn.masterKey);
+
+      await ghPutFile(
+        'vault/clients.enc.json',
+        JSON.stringify(encClientsVault, null, 2) + '\n',
+        `vault: update encrypted accounts (${commitReason})`
+      );
+      await ghPutFile(
+        'vault/published-source.enc.json',
+        JSON.stringify(encSourceVault, null, 2) + '\n',
+        `vault: update encrypted schedule source (${commitReason})`
+      );
+      await ghPutFile(
+        'site/data/published.enc.json',
+        JSON.stringify(encBundle, null, 2) + '\n',
+        `publish: role-encrypted bundle (${commitReason}, ${encBundle.activeCount} active accounts)`
+      );
+
+      showToast(`加密发布成功！共 ${encBundle.activeCount} 个有效账号（含 ${activeAdmins.length} 名管理员），约 20 秒内生效`);
+      return true;
+    } catch (err) {
+      alert(`发布失败：${err.message}`);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveDraft() {
+    const schedule = collectScheduleFromForm();
+    schedule.savedAt = getBeijingNow(0).fullStr;
+
+    if (!hasGitHubConn()) {
+      const drafts = JSON.parse(localStorage.getItem(LOCAL_DRAFTS_KEY) || '{}');
+      drafts[state.currentDate] = schedule;
+      localStorage.setItem(LOCAL_DRAFTS_KEY, JSON.stringify(drafts));
+      showToast(`已存为本机演练草稿（${state.currentDate}）`);
+      return;
+    }
+
+    const { masterKey } = getConn();
+    if (!masterKey) {
+      alert('请填写「系统主加密密钥」后再保存加密草稿！');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const encDraft = await encryptWithPassword(schedule, masterKey);
+      const path = `drafts/${state.currentDate}.enc.json`;
+      await ghPutFile(
+        path,
+        JSON.stringify(encDraft, null, 2) + '\n',
+        `draft: encrypted schedule for ${state.currentDate}`
+      );
+      showToast(`加密草稿已存至 GitHub，将在每日 15:00 自动发布！`);
+      document.getElementById('draftStatusHint').textContent =
+        `已加密保存至 ${path}（客户与陌生人均无法提前看到，每天 15:00 自动发布）。`;
+    } catch (err) {
+      alert(`保存草稿失败：${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePublishNow() {
+    const schedule = collectScheduleFromForm();
+    schedule.publishedAt = getBeijingNow(0).fullStr;
+    state.sourceData.schedules = state.sourceData.schedules || {};
+    state.sourceData.schedules[state.currentDate] = schedule;
+    await publishBundleAndVault({ commitReason: `schedule ${state.currentDate}` });
+  }
+
+  function bindEvents() {
+    // Tab 切换
+    document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.tab;
+        document.querySelectorAll('.admin-tab-btn').forEach((el) => {
+          el.classList.toggle('active', el === btn);
+        });
+        document.getElementById('panelSchedule').style.display = tab === 'schedule' ? 'block' : 'none';
+        document.getElementById('panelClients').style.display = tab === 'clients' ? 'block' : 'none';
+      });
+    });
+
+    // Excel 拖拽与点击上传
+    const dropzone = document.getElementById('excelDropzone');
+    const fileInput = document.getElementById('excelFileInput');
+    dropzone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) handleExcelFile(f);
+      fileInput.value = '';
+    });
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('dragover');
+    });
+    dropzone.addEventListener('dragleave', () => {
+      dropzone.classList.remove('dragover');
+    });
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) handleExcelFile(f);
+    });
+
+    // 画笔选择
+    document.getElementById('brushBar').addEventListener('click', (e) => {
+      const btn = e.target.closest('.brush-btn');
+      if (!btn) return;
+      state.activeBrush = btn.dataset.brush;
+      document.querySelectorAll('#brushBar .brush-btn').forEach((el) => {
+        el.classList.toggle('active', el === btn);
+      });
+    });
+
+    // 24小时涂色表：点击 / 拖动涂色 / 点击列头整列填充
+    const editorContainer = document.getElementById('editorContainer');
+    editorContainer.addEventListener('mousedown', (e) => {
+      const cell = e.target.closest('.matrix-cell.editable');
+      if (cell) {
+        state.isPainting = true;
+        paintCell(cell);
+        return;
+      }
+      const colHead = e.target.closest('.col-fill-header');
+      if (colHead) {
+        const dId = colHead.dataset.depot;
+        const fId = colHead.dataset.fuel;
+        const brush = state.activeBrush;
+        const stMeta = HOUR_STATUS[brush] || HOUR_STATUS.off;
+        state.editingSchedule.depots[dId].fuels[fId].hours = new Array(24).fill(brush);
+        editorContainer
+          .querySelectorAll(`.matrix-cell[data-depot="${dId}"][data-fuel="${fId}"]`)
+          .forEach((td) => {
+            td.className = `matrix-cell editable ${stMeta.cellClass}`;
+            td.textContent = stMeta.short;
+          });
+        showToast(`已将该列全部设为「${stMeta.label}」`);
+      }
+    });
+    editorContainer.addEventListener('mouseover', (e) => {
+      if (!state.isPainting) return;
+      const cell = e.target.closest('.matrix-cell.editable');
+      if (cell) paintCell(cell);
+    });
+    window.addEventListener('mouseup', () => {
+      state.isPainting = false;
+    });
+
+    // 折叠/展开云端连接配置
+    document.getElementById('btnToggleConnBox').addEventListener('click', () => {
+      const box = document.getElementById('connConfigBox');
+      const btn = document.getElementById('btnToggleConnBox');
+      const open = box.style.display === 'none';
+      box.style.display = open ? 'block' : 'none';
+      btn.textContent = open ? '收起云端连接配置 ▴' : '展开云端连接配置 ▾';
+    });
+
+    // 连接配置
+    document.getElementById('btnSaveConn').addEventListener('click', () => {
+      localStorage.setItem(CONN_STORAGE_KEY, JSON.stringify(getConn()));
+      updateConnBadge();
+      showToast('配置已保存到本机浏览器');
+    });
+    document.getElementById('btnClearConn').addEventListener('click', () => {
+      localStorage.removeItem(CONN_STORAGE_KEY);
+      document.getElementById('ghToken').value = '';
+      updateConnBadge();
+      showToast('已清除本机 Token');
+    });
+    document.getElementById('btnLoadCloud').addEventListener('click', loadCloudState);
+
+    // 日期与模板
+    document.getElementById('editDate').addEventListener('change', (e) => {
+      if (e.target.value) loadScheduleForDate(e.target.value);
+    });
+    document.getElementById('btnPickTomorrow').addEventListener('click', () => {
+      loadScheduleForDate(getBeijingNow(1).dateStr);
+    });
+    document.getElementById('btnPickToday').addEventListener('click', () => {
+      loadScheduleForDate(getBeijingNow(0).dateStr);
+    });
+    document.getElementById('btnCopyToday').addEventListener('click', () => {
+      const todayStr = getBeijingNow(0).dateStr;
+      const todayData = state.sourceData && state.sourceData.schedules && state.sourceData.schedules[todayStr];
+      if (!todayData) {
+        renderEditor(createEmptyDaySchedule(state.currentDate));
+        showToast('未找到当日排班，已加载默认模板');
+        return;
+      }
+      const cloned = JSON.parse(JSON.stringify(todayData));
+      cloned.date = state.currentDate;
+      cloned.publishedAt = '';
+      renderEditor(cloned);
+      showToast('已套用当日排班');
+    });
+    document.getElementById('btnFillNormal').addEventListener('click', () => {
+      renderEditor(createEmptyDaySchedule(state.currentDate));
+      showToast('已重置为三库常规作业时段');
+    });
+
+    // 排班发布
+    document.getElementById('btnSaveDraft').addEventListener('click', handleSaveDraft);
+    document.getElementById('btnPublishNow').addEventListener('click', handlePublishNow);
+    document.getElementById('btnCopyWechatText').addEventListener('click', async () => {
+      const schedule = collectScheduleFromForm();
+      const text = buildShareText(schedule, state.currentDate, '油库24小时提货排班');
+      const box = document.getElementById('wechatCopyBox');
+      box.textContent = text;
+      box.style.display = 'block';
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('已复制公告文案');
+      } catch (e) {
+        showToast('已生成文案，请手动复制');
+      }
+    });
+
+    // 调度通知：Word / TXT 拖拽与点击导入 + 发布 / 编辑 / 置顶 / 删除
+    const docDrop = document.getElementById('noticeDocDropzone');
+    const docInput = document.getElementById('noticeDocInput');
+    docDrop.addEventListener('click', () => docInput.click());
+    docInput.addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) handleNoticeDocFile(f);
+      docInput.value = '';
+    });
+    docDrop.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      docDrop.classList.add('dragover');
+    });
+    docDrop.addEventListener('dragleave', () => {
+      docDrop.classList.remove('dragover');
+    });
+    docDrop.addEventListener('drop', (e) => {
+      e.preventDefault();
+      docDrop.classList.remove('dragover');
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) handleNoticeDocFile(f);
+    });
+
+    document.getElementById('btnPublishNotice').addEventListener('click', handlePublishNotice);
+    document.getElementById('btnResetNoticeForm').addEventListener('click', resetNoticeForm);
+
+    document.getElementById('adminNoticeList').addEventListener('click', async (e) => {
+      const row = e.target.closest('.admin-notice-row');
+      if (!row) return;
+      const id = row.dataset.noticeId;
+      const list = Array.isArray(state.sourceData && state.sourceData.notices)
+        ? state.sourceData.notices
+        : [];
+      const target = list.find((n) => n.id === id);
+      if (!target) return;
+
+      if (e.target.classList.contains('btn-edit-notice')) {
+        state.editingNoticeId = target.id;
+        state.noticeSourceFile = target.sourceFile || '';
+        document.getElementById('noticeTitleInput').value = target.title || '';
+        document.getElementById('noticeContentInput').value = target.content || '';
+        document.getElementById('noticePinnedChk').checked = Boolean(target.pinned);
+        document.getElementById('btnPublishNotice').textContent = '保存修改并立即重新发布';
+        document.getElementById('noticePublisherSection').scrollIntoView({ behavior: 'smooth' });
+        showToast('已载入编辑框，修改后点绿色按钮发布');
+        return;
+      }
+
+      if (e.target.classList.contains('btn-pin-notice')) {
+        target.pinned = !target.pinned;
+        const ok = await publishBundleAndVault({ commitReason: 'toggle notice pin' });
+        if (ok) renderAdminNotices();
+        return;
+      }
+
+      if (e.target.classList.contains('btn-del-notice')) {
+        if (!confirm(`确定删除通知「${target.title}」吗？`)) return;
+        state.sourceData.notices = list.filter((n) => n.id !== id);
+        const ok = await publishBundleAndVault({ commitReason: 'delete notice' });
+        if (ok) {
+          if (state.editingNoticeId === id) resetNoticeForm();
+          renderAdminNotices();
+        }
+      }
+    });
+
+    // 客户白名单增删改
+    document.getElementById('btnGenPass').addEventListener('click', () => {
+      document.getElementById('newClientPass').value = generateRandomPassword();
+    });
+
+    document.getElementById('btnAddClient').addEventListener('click', () => {
+      const displayName = document.getElementById('newClientName').value.trim();
+      const role = document.getElementById('newClientRole').value === 'admin' ? 'admin' : 'customer';
+      const username = document.getElementById('newClientUser').value.trim();
+      const password = document.getElementById('newClientPass').value.trim();
+      const remark = document.getElementById('newClientRemark').value.trim();
+
+      if (!displayName || !username || !password) {
+        showToast('请填全名称、账号和密码');
+        return;
+      }
+      if (role === 'admin' && password.length < 8) {
+        showToast('为保障安全，管理员密码请至少设置 8 位');
+        return;
+      }
+      if (state.clients.some((c) => c.username.toLowerCase() === username.toLowerCase())) {
+        showToast('该登录账号已存在，请换一个账号名');
+        return;
+      }
+
+      state.clients.unshift({
+        id: `${role === 'admin' ? 'a' : 'c'}_${Date.now()}`,
+        displayName,
+        username,
+        password,
+        role,
+        remark,
+        enabled: true
+      });
+
+      document.getElementById('newClientName').value = '';
+      document.getElementById('newClientUser').value = '';
+      document.getElementById('newClientPass').value = '';
+      document.getElementById('newClientRemark').value = '';
+
+      renderClientList();
+      showToast('已加入列表，请点绿色按钮「保存名册并立即重新加密生效」');
+    });
+
+    document.getElementById('clientListContainer').addEventListener('click', async (e) => {
+      const card = e.target.closest('.client-item');
+      if (!card) return;
+      const id = card.dataset.id;
+      const client = state.clients.find((c) => c.id === id);
+      if (!client) return;
+
+      if (e.target.classList.contains('btn-copy-cred')) {
+        const queryUrl = window.location.href.replace(/admin\.html.*$/, 'index.html');
+        const isAdmin = client.role === 'admin';
+        const msg = [
+          `【油库提货时间系统 · ${isAdmin ? '管理员' : '客户'}专属登录凭据】`,
+          `称呼：${client.displayName}`,
+          `登录网址：${queryUrl}`,
+          `专属账号：${client.username}`,
+          `登录密码：${client.password}`,
+          isAdmin
+            ? `（登录后顶部会自动出现「管理后台」入口，可直接导入Excel、改当日时段、发通知，无需GitHub账号）`
+            : `（每日 15:00 自动发布次日 24 小时提货排班，请妥善保管请勿外传）`
+        ].join('\n');
+        try {
+          await navigator.clipboard.writeText(msg);
+          showToast('已复制登录凭据');
+        } catch (err) {
+          prompt('请复制下方登录凭据发送：', msg);
+        }
+        return;
+      }
+
+      if (e.target.classList.contains('btn-edit-pass')) {
+        const nextPass = prompt(`请输入「${client.displayName}」的新密码：`, client.password);
+        if (nextPass && nextPass.trim()) {
+          client.password = nextPass.trim();
+          renderClientList();
+          showToast('密码已更新，请点绿色按钮重新加密生效');
+        }
+        return;
+      }
+
+      if (e.target.classList.contains('btn-switch-role')) {
+        const nextRole = client.role === 'admin' ? 'customer' : 'admin';
+        if (nextRole === 'customer') {
+          const otherAdmins = state.clients.filter(
+            (c) => c.id !== client.id && c.enabled !== false && c.role === 'admin'
+          );
+          if (otherAdmins.length === 0) {
+            showToast('至少需要保留 1 名启用中的管理员，不能降级最后一位管理员');
+            return;
+          }
+        }
+        client.role = nextRole;
+        renderClientList();
+        showToast(`已切换为「${nextRole === 'admin' ? '管理员' : '只读客户'}」，请点绿色按钮生效`);
+        return;
+      }
+
+      if (e.target.classList.contains('btn-toggle-client')) {
+        const nextEnabled = client.enabled === false;
+        if (!nextEnabled && client.role === 'admin') {
+          const otherAdmins = state.clients.filter(
+            (c) => c.id !== client.id && c.enabled !== false && c.role === 'admin'
+          );
+          if (otherAdmins.length === 0) {
+            showToast('不能停用最后一位启用中的管理员');
+            return;
+          }
+        }
+        client.enabled = nextEnabled;
+        renderClientList();
+        showToast(
+          client.enabled
+            ? '已恢复启用，请点绿色按钮重新加密生效'
+            : '已标记停用，请点绿色按钮重新加密以立即踢出'
+        );
+        return;
+      }
+
+      if (e.target.classList.contains('btn-del-client')) {
+        if (client.role === 'admin') {
+          const otherAdmins = state.clients.filter(
+            (c) => c.id !== client.id && c.enabled !== false && c.role === 'admin'
+          );
+          if (otherAdmins.length === 0) {
+            showToast('不能删除最后一位启用中的管理员');
+            return;
+          }
+        }
+        if (!confirm(`确定删除账号「${client.displayName}（${client.username}）」吗？`)) return;
+        state.clients = state.clients.filter((c) => c.id !== id);
+        renderClientList();
+        showToast('已删除，请点绿色按钮重新加密生效');
+      }
+    });
+
+    document.getElementById('btnSyncClients').addEventListener('click', async () => {
+      await publishBundleAndVault({ commitReason: 'sync client access roster' });
+    });
+  }
+
+  async function init() {
+    // 检查是否已从统一登录页通过管理员账号解密进入
+    const bridgeRaw = sessionStorage.getItem(ADMIN_BRIDGE_KEY);
+    if (!bridgeRaw) {
+      document.getElementById('adminAuthGate').style.display = 'block';
+      document.getElementById('adminMainWrap').style.display = 'none';
+      return;
+    }
+
+    document.getElementById('adminAuthGate').style.display = 'none';
+    document.getElementById('adminMainWrap').style.display = 'block';
+
+    loadConnFromStorage();
+    bindEvents();
+    loadLocalDemoState();
+    if (hasGitHubConn() && getConn().masterKey) {
+      await loadCloudState();
+    } else {
+      await loadScheduleForDate(getBeijingNow(1).dateStr);
+    }
+  }
+
+  init();
+})();

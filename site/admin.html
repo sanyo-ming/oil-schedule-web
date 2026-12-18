@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>管理员排班与客户权限台 · 油库提货时间</title>
+  <link rel="stylesheet" href="./assets/style.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <div class="top-hero-bg"></div>
+
+    <div class="container">
+      <header class="brand-bar">
+        <div>
+          <h1 class="brand-title">管理员排班与权限台</h1>
+          <div class="brand-sub">Excel 一键导入 · 24小时排班 · 一客一密 AES-256 加密发布</div>
+        </div>
+        <div class="header-actions">
+          <a class="pill-btn" href="./index.html">← 返回查询看板</a>
+        </div>
+      </header>
+
+      <!-- 未以管理员身份登录时的门禁提示 -->
+      <section class="card login-card" id="adminAuthGate" style="display: none;">
+        <div class="login-emblem">管</div>
+        <h2 class="login-title">需要管理员身份</h2>
+        <p class="login-sub">请先通过统一登录页使用管理员账号与密码登录，系统将自动为您解密并开启管理后台。</p>
+        <a class="btn btn-primary login-submit-btn" href="./index.html" style="text-decoration: none;">
+          ← 前往统一登录页
+        </a>
+      </section>
+
+      <!-- 管理员认证通过后的主体内容 -->
+      <div id="adminMainWrap" style="display: none;">
+      <!-- 顶部主 Tab 切换 -->
+      <nav class="admin-tabs">
+        <button class="admin-tab-btn active" id="tabBtnSchedule" type="button" data-tab="schedule">
+          排班与通知发布
+        </button>
+        <button class="admin-tab-btn" id="tabBtnClients" type="button" data-tab="clients">
+          账号与权限管理（<span id="activeClientCountBadge">0</span>人）
+        </button>
+      </nav>
+
+      <!-- 1. 底层连接状态栏（已自动从管理员加密信封载入，默认折叠，仅首次初始化或换密钥时展开） -->
+      <section class="card" style="padding: 14px 18px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <strong style="font-size: 15px;">当前管理员：<span id="adminOperatorName">--</span></strong>
+            <span class="status-badge badge-limited" id="connBadge">本地演练模式</span>
+          </div>
+          <button class="btn btn-ghost" id="btnToggleConnBox" type="button" style="padding: 6px 12px; font-size: 12.5px;">
+            展开云端连接配置 ▾
+          </button>
+        </div>
+
+        <div id="connConfigBox" style="display: none; margin-top: 14px; padding-top: 14px; border-top: 1px solid #f1f5f9;">
+          <div style="font-size: 12.5px; color: #64748b; margin-bottom: 12px;">
+            站长只需在此填写一次 GitHub 仓库、Token 和主加密密钥（与 GitHub Secret <code>SCHEDULE_MASTER_KEY</code> 一致）并点一次发布，系统会自动将其加密封装进所有「管理员」账号的信封中——<strong>其他管理员和客户以后只需输入账号密码，无需注册 GitHub、无需填任何密钥</strong>。
+          </div>
+
+          <div class="form-grid cols-2">
+            <div class="field">
+              <label for="ghRepo">GitHub 仓库（用户名/仓库名）</label>
+              <input id="ghRepo" type="text" placeholder="例如：zhangsan/oil-schedule-web" />
+            </div>
+            <div class="field">
+              <label for="ghBranch">分支名</label>
+              <input id="ghBranch" type="text" value="main" placeholder="默认 main" />
+            </div>
+            <div class="field">
+              <label for="ghToken">GitHub 写入密钥（Fine-grained Token）</label>
+              <input id="ghToken" type="password" placeholder="github_pat_...（仅站长填写一次）" />
+            </div>
+            <div class="field">
+              <label for="masterKey">系统主加密密钥（需与 GitHub Secret 一致）</label>
+              <input id="masterKey" type="password" value="admin2026" placeholder="请设置高强度主密钥" />
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-secondary" id="btnSaveConn" type="button">保存配置到本机</button>
+            <button class="btn btn-primary" id="btnLoadCloud" type="button">连接并同步云端数据</button>
+            <button class="btn btn-ghost" id="btnClearConn" type="button">清除本机缓存</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== Tab 1：排班录入与发布 ==================== -->
+      <div id="panelSchedule">
+        <!-- Excel 表格一键导入区 -->
+        <section class="card">
+          <strong style="font-size: 16px; display: block; margin-bottom: 10px;">方式一：上传 Excel 表格自动导入（推荐）</strong>
+          <div class="excel-dropzone" id="excelDropzone">
+            <input id="excelFileInput" type="file" accept=".xlsx" style="display: none;" />
+            <div class="excel-drop-title">点击选择 或 直接拖入《工作簿2.xlsx》</div>
+            <div class="excel-drop-sub">
+              自动识别 A1 日期、宁波海能库 / 太仓阳鸿库 / 杭州梁运库、以及 24 小时底色（绿/黄/红/灰）
+            </div>
+          </div>
+
+          <div class="form-grid cols-2">
+            <div class="field">
+              <label for="editDate">排班日期（导入 Excel 会自动同步 A1 日期）</label>
+              <input id="editDate" type="date" />
+            </div>
+            <div class="field">
+              <label>快捷切换与模板</label>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <button class="btn btn-ghost" id="btnPickTomorrow" type="button">编辑次日（15:00定时）</button>
+                <button class="btn btn-secondary" id="btnPickToday" type="button">修改当日（可随时更新）</button>
+                <button class="btn btn-ghost" id="btnCopyToday" type="button">套用当日排班</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field" style="margin-top: 12px;">
+            <label for="editAnnouncement">顶部调度提示 / 公告（选填）</label>
+            <input id="editAnnouncement" type="text" placeholder="例如：明日太仓阳鸿库柴油 10:00 起卸船停发，请提前安排提货" />
+          </div>
+
+          <div id="draftStatusHint" style="margin-top: 10px; font-size: 12.5px; color: #475569;"></div>
+        </section>
+
+        <!-- 24 小时交互涂色表 -->
+        <section class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+            <strong style="font-size: 16px;">方式二：24小时排班色块表（导入后也可直接点击/拖动微调）</strong>
+            <button class="btn btn-ghost" id="btnFillNormal" type="button">重置为默认常规排班</button>
+          </div>
+
+          <!-- 画笔工具栏 -->
+          <div class="brush-bar" id="brushBar">
+            <span style="font-size: 12.5px; font-weight: 700; color: #475569;">涂色画笔：</span>
+            <button class="brush-btn active" type="button" data-brush="normal">
+              <span class="swatch swatch-normal"></span>正常发货
+            </button>
+            <button class="brush-btn" type="button" data-brush="warning">
+              <span class="swatch swatch-warning"></span>可发库存预警
+            </button>
+            <button class="brush-btn" type="button" data-brush="stopped">
+              <span class="swatch swatch-stopped"></span>卸船停发
+            </button>
+            <button class="brush-btn" type="button" data-brush="off">
+              <span class="swatch swatch-off"></span>非作业时间
+            </button>
+          </div>
+
+          <div id="editorContainer"></div>
+
+          <div class="btn-row" style="padding-top: 12px; border-top: 1px solid #f1f5f9;">
+            <button class="btn btn-primary" id="btnSaveDraft" type="button">
+              加密保存草稿（等 15:00 自动发布）
+            </button>
+            <button class="btn btn-success" id="btnPublishNow" type="button">
+              立即加密发布到客户页（马上生效）
+            </button>
+            <button class="btn btn-secondary" id="btnCopyWechatText" type="button">
+              生成并复制微信群文案
+            </button>
+          </div>
+
+          <div id="wechatCopyBox" class="copy-preview" style="display: none;"></div>
+        </section>
+
+        <!-- 最下方：管理员发布调度通知 / 公告入口（支持直接输入 / Word / TXT 导入） -->
+        <section class="card" id="noticePublisherSection">
+          <strong style="font-size: 16px; display: block; margin-bottom: 6px;">发布调度通知 / 公告（显示在客户页最下方）</strong>
+          <div style="font-size: 12.5px; color: #64748b; margin-bottom: 12px;">
+            支持直接手打输入，或拖入 Word（<code>.docx</code>）/ 文本（<code>.txt</code>）自动提取正文，加密发布后仅授权客户可见。
+          </div>
+
+          <div class="doc-dropzone" id="noticeDocDropzone">
+            <input id="noticeDocInput" type="file" accept=".docx,.txt,.doc" style="display: none;" />
+            <div class="doc-drop-title">点击选择 或 拖入 Word（.docx）/ TXT 文件自动导入</div>
+            <div class="doc-drop-sub">自动识别中文编码（UTF-8 / GBK）与 Word 段落换行，导入后可继续编辑</div>
+          </div>
+
+          <div class="field" style="margin-bottom: 12px;">
+            <label for="noticeTitleInput">通知标题 *</label>
+            <input id="noticeTitleInput" type="text" placeholder="例如：关于12月19日太仓阳鸿库柴油卸船停发的通知" />
+          </div>
+
+          <div class="field" style="margin-bottom: 10px;">
+            <label for="noticeContentInput">通知正文 *</label>
+            <textarea
+              id="noticeContentInput"
+              rows="6"
+              placeholder="在此直接输入通知内容，或点击上方导入 Word（.docx）/ TXT 文件..."
+            ></textarea>
+          </div>
+
+          <label class="remember-row" style="margin-bottom: 12px;">
+            <input id="noticePinnedChk" type="checkbox" checked />
+            <span>置顶此通知（优先排在客户页通知栏最前面）</span>
+          </label>
+
+          <div class="btn-row" style="margin-top: 6px;">
+            <button class="btn btn-success" id="btnPublishNotice" type="button">
+              立即加密发布此通知
+            </button>
+            <button class="btn btn-ghost" id="btnResetNoticeForm" type="button">
+              清空重写
+            </button>
+          </div>
+
+          <div style="margin-top: 20px; padding-top: 16px; border-top: 1px solid #f1f5f9;">
+            <strong style="font-size: 14.5px; display: block; margin-bottom: 10px;">
+              已发布的通知列表（<span id="publishedNoticeCount">0</span>条）
+            </strong>
+            <div id="adminNoticeList"></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ==================== Tab 2：统一账号与权限管理（管理员 + 只读客户） ==================== -->
+      <div id="panelClients" style="display: none;">
+        <section class="card">
+          <strong style="font-size: 16px; display: block; margin-bottom: 12px;">新增系统账号（可分配为「只读客户」或「管理员」）</strong>
+          <div class="form-grid cols-2">
+            <div class="field">
+              <label for="newClientName">姓名 / 公司简称 *</label>
+              <input id="newClientName" type="text" placeholder="例如：宁波顺达物流 / 调度小李" />
+            </div>
+            <div class="field">
+              <label for="newClientRole">账号角色 *</label>
+              <select id="newClientRole">
+                <option value="customer" selected>只读客户（仅可查询，不能修改）</option>
+                <option value="admin">管理员（可上传 Excel、改排班、发通知，免 GitHub）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="newClientUser">登录账号（字母/数字）*</label>
+              <input id="newClientUser" type="text" placeholder="例如：shunda01 或 admin_li" />
+            </div>
+            <div class="field">
+              <label for="newClientPass">专属登录密码 *（管理员建议 10 位以上强密码）</label>
+              <div style="display: flex; gap: 8px;">
+                <input id="newClientPass" type="text" placeholder="点右侧随机生成" />
+                <button class="btn btn-ghost" id="btnGenPass" type="button" style="flex-shrink: 0;">随机密码</button>
+              </div>
+            </div>
+            <div class="field" style="grid-column: 1 / -1;">
+              <label for="newClientRemark">备注（选填）</label>
+              <input id="newClientRemark" type="text" placeholder="例如：常提宁波库柴油 / 负责晚班调度" />
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnAddClient" type="button">+ 添加账号到名单</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+            <div>
+              <strong style="font-size: 16px;">全部账号列表（管理员与客户）</strong>
+              <div style="font-size: 12.5px; color: #64748b; margin-top: 2px;">
+                新增、改密、切换角色、停用或删除后，点右侧绿色按钮重新加密生效（被停用者立刻失效）。
+              </div>
+            </div>
+            <button class="btn btn-success" id="btnSyncClients" type="button">
+              保存名册并立即重新加密生效
+            </button>
+          </div>
+
+          <div id="clientListContainer"></div>
+        </section>
+      </div>
+      </div><!-- /adminMainWrap -->
+    </div>
+  </div>
+
+  <script src="./data/published-enc-fallback.js"></script>
+  <script src="./assets/xlsx-reader.js"></script>
+  <script src="./assets/doc-reader.js"></script>
+  <script src="./assets/crypto.js"></script>
+  <script src="./assets/common.js"></script>
+  <script src="./assets/admin.js"></script>
+</body>
+</html>

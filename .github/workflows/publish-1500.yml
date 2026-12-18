@@ -1,0 +1,60 @@
+name: 每日 15:00 定时加密发布次日提货时间
+
+on:
+  schedule:
+    # UTC 07:00 = 北京时间 15:00（每日自动执行）
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 拉取仓库代码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node.js 环境
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 解密草稿并按最新白名单信封加密发布
+        env:
+          SCHEDULE_MASTER_KEY: ${{ secrets.SCHEDULE_MASTER_KEY }}
+        run: node scripts/publish.mjs
+
+      - name: 提交加密发布结果到仓库
+        run: |
+          git config user.name "oil-schedule-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add site/data/published.enc.json vault/ drafts/
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: 15:00 scheduled encrypted publish"
+            git push
+          else
+            echo "没有待发布的加密草稿变更"
+          fi
+
+      - name: 配置 GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: 仅打包公开目录 site/（vault/ 与 drafts/ 不对外暴露）
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./site
+
+      - name: 部署到 GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

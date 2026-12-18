@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>油库提货时间查询</title>
+  <link rel="stylesheet" href="./assets/style.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <div class="top-hero-bg"></div>
+
+    <div class="container">
+      <!-- 顶部栏 -->
+      <header class="brand-bar">
+        <div>
+          <h1 class="brand-title" id="siteTitle">油库提货时间查询</h1>
+          <div class="brand-sub" id="siteSubtitle">宁波海能库 · 太仓阳鸿库 · 杭州梁运库 ｜ 授权客户只读查询</div>
+        </div>
+        <div class="header-actions" id="loggedHeaderActions" style="display: none;">
+          <a class="pill-btn" id="btnGoAdminTop" href="./admin.html" style="display: none; background: #ffffff; color: #0c233b; border-color: #ffffff;">管理后台</a>
+          <button class="pill-btn" id="btnRefresh" type="button">刷新</button>
+          <button class="pill-btn" id="btnLogout" type="button">退出</button>
+        </div>
+      </header>
+
+      <!-- 本机演练提示条（仅当在本机 admin.html 执行过本地演练时可见） -->
+      <div class="mode-banner" id="localPreviewBanner" style="display: none;">
+        当前浏览器正在使用【本机演练加密包】（仅本机有效，未影响线上）。
+        <a href="javascript:void(0)" id="btnClearLocalPreview" style="color: #1a56db; font-weight: 700; margin-left: 6px;">恢复线上数据包</a>
+      </div>
+
+      <!-- ==================== 视图 1：统一加密身份验证门禁 ==================== -->
+      <section class="card login-card" id="loginView">
+        <div class="login-emblem">密</div>
+        <h2 class="login-title">系统账号登录</h2>
+        <p class="login-sub">普通客户与管理员共用此入口，输入账号密码后系统自动识别对应权限</p>
+
+        <div class="login-err" id="loginErrBox" style="display: none;"></div>
+
+        <form id="loginForm">
+          <div class="field" style="margin-bottom: 14px;">
+            <label for="loginUsername">登录账号</label>
+            <input
+              id="loginUsername"
+              type="text"
+              autocomplete="username"
+              placeholder="请输入分配的账号（管理员或客户）"
+              required
+            />
+          </div>
+
+          <div class="field" style="margin-bottom: 12px;">
+            <label for="loginPassword">登录密码</label>
+            <input
+              id="loginPassword"
+              type="password"
+              autocomplete="current-password"
+              placeholder="请输入密码"
+              required
+            />
+          </div>
+
+          <label class="remember-row">
+            <input id="chkRemember" type="checkbox" checked />
+            <span>本机记住登录状态（下次自动核验权限，无需重复输入）</span>
+          </label>
+
+          <button class="btn btn-primary login-submit-btn" id="btnLoginSubmit" type="submit">
+            安全登录
+          </button>
+        </form>
+
+        <div class="security-tip">
+          所有发货排班、通知与管理权限均经 AES-256-GCM 角色信封加密保护。<br />
+          客户账号仅拥有只读查询权限；管理员登录后将自动开启管理后台入口。
+        </div>
+      </section>
+
+      <!-- ==================== 视图 2：解密后的查询看板（管理员自动显示后台入口） ==================== -->
+      <div id="dashboardView" style="display: none;">
+        <div class="user-strip">
+          <span>当前账号：<span class="user-strip-name" id="currentClientName">--</span></span>
+          <span id="currentRoleBadge" style="opacity: 0.9;">只读查询权限</span>
+        </div>
+
+        <!-- 仅管理员可见的快捷入口横幅（普通客户完全不可见） -->
+        <div class="card" id="adminQuickEntryCard" style="display: none; padding: 14px 16px; background: linear-gradient(135deg, #0c233b 0%, #1c3f6e 100%); color: #ffffff;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <div style="font-size: 15px; font-weight: 800;">已识别为管理员身份</div>
+              <div style="font-size: 12px; opacity: 0.82; margin-top: 2px;">可导入 Excel、修改当日时段、发 Word/TXT 通知、管理客户与其他管理员</div>
+            </div>
+            <a class="btn btn-primary" href="./admin.html" style="background: #ffffff; color: #0c233b; text-decoration: none; padding: 8px 16px; font-size: 13.5px;">进入管理后台 ›</a>
+          </div>
+        </div>
+
+        <!-- 当日 / 次日切换 -->
+        <nav class="day-switch-card" aria-label="日期切换">
+          <button class="day-tab day-tab-active" id="tabToday" type="button" data-day="today">
+            <div class="day-tab-title">
+              <span>当日发货</span>
+              <span class="tab-mini-tag" id="tagToday">可查询</span>
+            </div>
+            <div class="day-tab-date" id="dateToday">--</div>
+          </button>
+
+          <button class="day-tab" id="tabTomorrow" type="button" data-day="tomorrow">
+            <div class="day-tab-title">
+              <span>次日提货</span>
+              <span class="tab-mini-tag wait" id="tagTomorrow">15:00发布</span>
+            </div>
+            <div class="day-tab-date" id="dateTomorrow">--</div>
+          </button>
+        </nav>
+
+        <!-- 油库筛选 + 视图切换 -->
+        <div class="toolbar-row">
+          <div class="filter-row" id="depotFilterRow" style="margin-bottom: 0;">
+            <button class="filter-chip active" type="button" data-depot="all">全部油库</button>
+            <button class="filter-chip" type="button" data-depot="ningbo">宁波海能库</button>
+            <button class="filter-chip" type="button" data-depot="taicang">太仓阳鸿库</button>
+            <button class="filter-chip" type="button" data-depot="hangzhou">杭州梁运库</button>
+          </div>
+          <div class="view-mode-group" id="viewModeGroup">
+            <button class="view-mode-btn active" type="button" data-view="cards">卡片视图</button>
+            <button class="view-mode-btn" type="button" data-view="matrix">24小时总表</button>
+          </div>
+        </div>
+
+        <!-- 排班主体 -->
+        <main id="mainContent"></main>
+
+        <!-- 最下方：管理员发布的调度通知 / 公告栏 -->
+        <section class="notices-section" id="noticesBoardSection"></section>
+      </div>
+
+      <!-- 只读声明页脚 -->
+      <footer class="readonly-footer">
+        <div>本页面经 AES-256 加密保护 · 客户账号仅限只读查询，无法修改任何数据</div>
+        <div>每日北京时间 15:00 定时自动发布次日 24 小时提货排班</div>
+      </footer>
+    </div>
+  </div>
+
+  <script src="./data/published-enc-fallback.js"></script>
+  <script src="./assets/crypto.js"></script>
+  <script src="./assets/common.js"></script>
+  <script src="./assets/client.js"></script>
+</body>
+</html>
