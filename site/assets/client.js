@@ -27,7 +27,8 @@
     selectedDay: 'today', // 'today' | 'tomorrow'
     selectedDepot: 'all', // 'all' | 'ningbo' | 'taicang' | 'hangzhou'
     viewMode: 'cards', // 'cards' | 'matrix'
-    countdownTimer: null
+    countdownTimer: null,
+    detailModal: { open: false, depotId: '', fuelId: '' }
   };
 
   function showLoginError(msg) {
@@ -242,7 +243,7 @@
           }
 
           return `
-            <div class="fuel-item ${badge.cardStatusClass}">
+            <div class="fuel-item fuel-item-clickable ${badge.cardStatusClass}" data-open-depot="${escapeHtml(depot.id)}" data-open-fuel="${escapeHtml(fuel.id)}">
               <div class="fuel-top">
                 <span class="fuel-badge ${fuel.badgeClass}">${escapeHtml(fuel.name)}</span>
                 <span class="status-badge ${badge.badgeClass}">${escapeHtml(badge.label)}</span>
@@ -262,18 +263,22 @@
 
               <div class="range-list">${detailRows.join('')}</div>
               ${fObj.note ? `<div class="fuel-note">备注：${escapeHtml(fObj.note)}</div>` : ''}
+              <div class="fuel-detail-hint">
+                <span>点击查看逐小时详细时间表</span>
+                <span>24h 明细 ›</span>
+              </div>
             </div>
           `;
         }).join('');
 
         return `
           <section class="depot-card">
-            <div class="depot-header">
+            <div class="depot-header" data-open-depot="${escapeHtml(depot.id)}" data-open-fuel="diesel" style="cursor: pointer;">
               <div class="depot-title-wrap">
                 <div class="depot-icon">${escapeHtml(depot.short)}</div>
                 <div>
                   <div class="depot-name">${escapeHtml(depotName)}</div>
-                  <div class="depot-tag">${escapeHtml(formatDateCn(dateStr))} · 24小时分时段发货图（点色块看具体时段）</div>
+                  <div class="depot-tag">${escapeHtml(formatDateCn(dateStr))} · 点击任意油品卡片弹出完整 24 小时时间表</div>
                 </div>
               </div>
             </div>
@@ -402,6 +407,107 @@
     }
 
     container.innerHTML = parts.join('');
+  }
+
+  // ==================== 单油库单油品 24 小时详细时间表弹窗 ====================
+  function openFuelDetailModal(depotId, fuelId) {
+    state.detailModal = { open: true, depotId, fuelId };
+    renderFuelDetailModal();
+    const mask = document.getElementById('fuelDetailModal');
+    mask.classList.add('open');
+    mask.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeFuelDetailModal() {
+    state.detailModal.open = false;
+    const mask = document.getElementById('fuelDetailModal');
+    mask.classList.remove('open');
+    mask.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+  }
+
+  function renderFuelDetailModal() {
+    const { depotId, fuelId } = state.detailModal;
+    const dateStr = getTargetDateStr(state.selectedDay);
+    const schedules = (state.data && state.data.schedules) || {};
+    const daySchedule = schedules[dateStr];
+    if (!daySchedule) {
+      closeFuelDetailModal();
+      return;
+    }
+
+    const depotMeta = DEPOTS.find((d) => d.id === depotId) || DEPOTS[0];
+    const fuelMeta = FUELS.find((f) => f.id === fuelId) || FUELS[0];
+    const dInfo = (daySchedule.depots && daySchedule.depots[depotMeta.id]) || { name: depotMeta.name, fuels: {} };
+    const depotName = dInfo.name || depotMeta.name;
+    const fObj = (dInfo.fuels && dInfo.fuels[fuelMeta.id]) || {};
+    const hours = normalizeHours(fObj);
+    const sum = summarizeHoursByStatus(hours);
+    const isToday = state.selectedDay === 'today';
+    const nowHour = getBeijingNow(0).hour;
+
+    document.getElementById('detailModalTitle').innerHTML = `
+      <span>${escapeHtml(depotName)}</span>
+      <span class="fuel-badge ${fuelMeta.badgeClass}" style="font-size: 12.5px;">${escapeHtml(fuelMeta.name)}</span>
+    `;
+    document.getElementById('detailModalSub').textContent =
+      `${formatDateCn(dateStr)}（${isToday ? '当日发货' : '次日提货'}）· 完整 24 小时逐时段状态`;
+
+    // 弹窗内快捷切换同油库 3 种油品
+    document.getElementById('detailFuelTabs').innerHTML = FUELS.map(
+      (f) => `
+        <button
+          type="button"
+          class="detail-fuel-tab ${f.id === fuelMeta.id ? 'active' : ''}"
+          data-modal-fuel="${escapeHtml(f.id)}"
+        >${escapeHtml(f.name)}</button>
+      `
+    ).join('');
+
+    const counts = { normal: 0, warning: 0, stopped: 0, off: 0 };
+    hours.forEach((k) => {
+      counts[k] = (counts[k] || 0) + 1;
+    });
+
+    const pillClassMap = {
+      normal: 'pill-slot-normal',
+      warning: 'pill-slot-warning',
+      stopped: 'pill-slot-stopped',
+      off: 'pill-slot-off'
+    };
+
+    const rowsHtml = hours
+      .map((stKey, h) => {
+        const meta = HOUR_STATUS[stKey] || HOUR_STATUS.off;
+        const isNow = isToday && h === nowHour;
+        return `
+          <div class="detail-hour-row ${isNow ? 'is-now' : ''}">
+            <span class="detail-hour-time">
+              ${formatHourRange(h, h + 1)}${isNow ? '<span class="detail-now-tag">当前</span>' : ''}
+            </span>
+            <span class="detail-hour-pill ${pillClassMap[stKey] || 'pill-slot-off'}">
+              <span class="swatch swatch-${escapeHtml(stKey)}" style="width:9px;height:9px;border-radius:50%;"></span>
+              ${escapeHtml(meta.label)}
+            </span>
+          </div>
+        `;
+      })
+      .join('');
+
+    document.getElementById('detailModalBody').innerHTML = `
+      <div class="detail-summary-card">
+        <div class="detail-summary-main">可发油时段：${escapeHtml(sum.dispatchableText)}</div>
+        <div class="detail-counts-row">
+          <span><span class="swatch swatch-normal" style="width:10px;height:10px;vertical-align:-1px;margin-right:4px;"></span>正常 ${counts.normal}h</span>
+          <span><span class="swatch swatch-warning" style="width:10px;height:10px;vertical-align:-1px;margin-right:4px;"></span>预警 ${counts.warning}h</span>
+          <span><span class="swatch swatch-stopped" style="width:10px;height:10px;vertical-align:-1px;margin-right:4px;"></span>停发 ${counts.stopped}h</span>
+          <span><span class="swatch swatch-off" style="width:10px;height:10px;vertical-align:-1px;margin-right:4px;"></span>非作业 ${counts.off}h</span>
+        </div>
+        ${fObj.note ? `<div class="fuel-note" style="margin-top:8px;">备注：${escapeHtml(fObj.note)}</div>` : ''}
+      </div>
+      <div class="detail-hour-grid">${rowsHtml}</div>
+    `;
   }
 
   async function tryUnlock(username, password, remember, isAuto) {
@@ -536,12 +642,28 @@
       renderMain();
     });
 
-    // 手机端点击 24 小时色条任意一格弹出该小时状态提示
+    // 点击任意油品卡片或油库标题，弹出该油库该油品的完整 24 小时详细时间表
     document.getElementById('mainContent').addEventListener('click', (e) => {
-      const cell = e.target.closest('.tl-cell');
-      if (cell && cell.dataset.tip) {
-        showToast(cell.dataset.tip);
+      const cardTrigger = e.target.closest('[data-open-depot]');
+      if (cardTrigger) {
+        openFuelDetailModal(cardTrigger.dataset.openDepot, cardTrigger.dataset.openFuel || 'diesel');
       }
+    });
+
+    // 24小时详情弹窗交互：切换油品、点关闭、点遮罩、按 Esc
+    document.getElementById('detailFuelTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-modal-fuel]');
+      if (!btn) return;
+      state.detailModal.fuelId = btn.dataset.modalFuel;
+      renderFuelDetailModal();
+    });
+
+    document.getElementById('btnCloseDetailModal').addEventListener('click', closeFuelDetailModal);
+    document.getElementById('fuelDetailModal').addEventListener('click', (e) => {
+      if (e.target.id === 'fuelDetailModal') closeFuelDetailModal();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.detailModal.open) closeFuelDetailModal();
     });
 
     // 底部调度通知展开 / 收起全文
