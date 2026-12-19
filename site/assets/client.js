@@ -28,6 +28,7 @@
     selectedDepot: 'all', // 'all' | 'ningbo' | 'taicang' | 'hangzhou'
     viewMode: 'cards', // 'cards' | 'matrix'
     countdownTimer: null,
+    expandedByDepot: {}, // 例如 { hangzhou: 'diesel' }
     detailModal: { open: false, depotId: '', fuelId: '' }
   };
 
@@ -212,7 +213,131 @@
       .map((depot) => {
         const dInfo = (daySchedule.depots && daySchedule.depots[depot.id]) || { name: depot.name, fuels: {} };
         const depotName = dInfo.name || depot.name;
+        const expandedFuelId = state.expandedByDepot[depot.id] || '';
 
+        const buildDetailRows = (sum) => {
+          const rows = [];
+          if (sum.ranges.normal.length) {
+            rows.push(`<div class="range-row"><span class="range-tag t-normal">正常：</span><span>${escapeHtml(sum.ranges.normal.join('、'))}</span></div>`);
+          }
+          if (sum.ranges.warning.length) {
+            rows.push(`<div class="range-row"><span class="range-tag t-warning">预警：</span><span>${escapeHtml(sum.ranges.warning.join('、'))}</span></div>`);
+          }
+          if (sum.ranges.stopped.length) {
+            rows.push(`<div class="range-row"><span class="range-tag t-stopped">停发：</span><span>${escapeHtml(sum.ranges.stopped.join('、'))}</span></div>`);
+          }
+          if (sum.ranges.off.length && sum.ranges.off.length < 24) {
+            rows.push(`<div class="range-row"><span class="range-tag t-off">非作业：</span><span>${escapeHtml(sum.ranges.off.join('、'))}</span></div>`);
+          }
+          return rows.join('');
+        };
+
+        // 情况 A：该油库有某油品处于「行内放大」状态 -> 选中油品占满左侧主行（每个方框下方带精确小时），其余两油品压缩至右侧仅显名称
+        if (expandedFuelId && FUELS.some((f) => f.id === expandedFuelId)) {
+          const mainFuel = FUELS.find((f) => f.id === expandedFuelId);
+          const otherFuels = FUELS.filter((f) => f.id !== expandedFuelId);
+          const fObj = (dInfo.fuels && dInfo.fuels[mainFuel.id]) || {};
+          const hours = normalizeHours(fObj);
+          const sum = summarizeHoursByStatus(hours);
+          const badge = getOverallBadgeForFuel(hours, isToday, nowHour);
+
+          const counts = { normal: 0, warning: 0, stopped: 0, off: 0 };
+          hours.forEach((k) => {
+            counts[k] = (counts[k] || 0) + 1;
+          });
+
+          const charMap = { normal: '正', warning: '预', stopped: '停', off: '休' };
+          const boxesHtml = hours
+            .map((stKey, h) => {
+              const stMeta = HOUR_STATUS[stKey] || HOUR_STATUS.off;
+              const isNow = isToday && h === nowHour;
+              const tip = `${depotName} ${mainFuel.name} ${formatHourRange(h, h + 1)} ${stMeta.label}`;
+              return `
+                <div class="hour-box-item ${isNow ? 'is-now-item' : ''}" title="${escapeHtml(tip)}" data-tip="${escapeHtml(tip)}">
+                  <div class="hour-box-square ${stMeta.cellClass} ${isNow ? 'is-now' : ''}">${charMap[stKey] || ''}</div>
+                  <div class="hour-box-time">${String(h).padStart(2, '0')}</div>
+                </div>
+              `;
+            })
+            .join('');
+
+          const compressedHtml = otherFuels
+            .map((of) => {
+              const ofHours = normalizeHours(dInfo.fuels && dInfo.fuels[of.id]);
+              const ofCurKey = isToday ? (ofHours[nowHour] || 'off') : (ofHours.includes('stopped') ? 'stopped' : ofHours.includes('warning') ? 'warning' : ofHours.includes('normal') ? 'normal' : 'off');
+              return `
+                <button
+                  type="button"
+                  class="fuel-compressed-tab"
+                  data-expand-depot="${escapeHtml(depot.id)}"
+                  data-expand-fuel="${escapeHtml(of.id)}"
+                  title="点击放大查看 ${escapeHtml(depotName)} ${escapeHtml(of.name)}"
+                >
+                  <span class="fuel-compressed-dot swatch-${escapeHtml(ofCurKey)}"></span>
+                  <span class="fuel-compressed-name">${escapeHtml(of.name)}</span>
+                </button>
+              `;
+            })
+            .join('');
+
+          return `
+            <section class="depot-card">
+              <div class="depot-header">
+                <div class="depot-title-wrap">
+                  <div class="depot-icon">${escapeHtml(depot.short)}</div>
+                  <div>
+                    <div class="depot-name">${escapeHtml(depotName)}</div>
+                    <div class="depot-tag">${escapeHtml(formatDateCn(dateStr))} · 正在放大查看「${escapeHtml(mainFuel.name)}」逐小时时刻表</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="btn-expand-fuel is-expanded"
+                  data-collapse-depot="${escapeHtml(depot.id)}"
+                >还原三列 ⤡</button>
+              </div>
+              <div class="fuel-list has-expanded">
+                <div class="fuel-item fuel-expanded-main ${badge.cardStatusClass}">
+                  <div class="fuel-top">
+                    <span class="fuel-badge ${mainFuel.badgeClass}">${escapeHtml(mainFuel.name)}</span>
+                    <div class="fuel-top-right">
+                      <span class="status-badge ${badge.badgeClass}">${escapeHtml(badge.label)}</span>
+                      <button
+                        type="button"
+                        class="btn-expand-fuel is-expanded"
+                        data-collapse-depot="${escapeHtml(depot.id)}"
+                      >还原 ⤡</button>
+                    </div>
+                  </div>
+
+                  <div class="pickup-time-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div>
+                      <div class="pickup-label">${isToday ? `可发油时段（当前 ${String(nowHour).padStart(2, '0')}:00 档已框出）` : '次日可发油时段'}</div>
+                      <div class="pickup-value" style="font-size: 15px;">${escapeHtml(sum.dispatchableText)}</div>
+                    </div>
+                    <div class="expanded-counts-strip">
+                      <span><span class="swatch swatch-normal" style="width:10px;height:10px;vertical-align:-1px;margin-right:3px;"></span>正常 ${counts.normal}h</span>
+                      <span><span class="swatch swatch-warning" style="width:10px;height:10px;vertical-align:-1px;margin-right:3px;"></span>预警 ${counts.warning}h</span>
+                      <span><span class="swatch swatch-stopped" style="width:10px;height:10px;vertical-align:-1px;margin-right:3px;"></span>停发 ${counts.stopped}h</span>
+                      <span><span class="swatch swatch-off" style="width:10px;height:10px;vertical-align:-1px;margin-right:3px;"></span>非作业 ${counts.off}h</span>
+                    </div>
+                  </div>
+
+                  <div class="expanded-24-grid">${boxesHtml}</div>
+
+                  <div class="range-list">${buildDetailRows(sum)}</div>
+                  ${fObj.note ? `<div class="fuel-note">备注：${escapeHtml(fObj.note)}</div>` : ''}
+                </div>
+
+                <div class="fuel-compressed-rail">
+                  ${compressedHtml}
+                </div>
+              </div>
+            </section>
+          `;
+        }
+
+        // 情况 B：默认三列并排预览（每个油品带「放大 ⤢」按钮）
         const fuelCardsHtml = FUELS.map((fuel) => {
           const fObj = (dInfo.fuels && dInfo.fuels[fuel.id]) || {};
           const hours = normalizeHours(fObj);
@@ -223,30 +348,24 @@
             .map((stKey, h) => {
               const stMeta = HOUR_STATUS[stKey] || HOUR_STATUS.off;
               const isNow = isToday && h === nowHour;
-              const tip = `${formatHourRange(h, h + 1)} ${stMeta.label}`;
-              return `<div class="tl-cell ${stMeta.cellClass} ${isNow ? 'is-now' : ''}" title="${escapeHtml(tip)}" data-tip="${escapeHtml(depotName + ' ' + fuel.name + ' ' + tip)}"></div>`;
+              const tip = `${depotName} ${fuel.name} ${formatHourRange(h, h + 1)} ${stMeta.label}`;
+              return `<div class="tl-cell ${stMeta.cellClass} ${isNow ? 'is-now' : ''}" title="${escapeHtml(tip)}" data-tip="${escapeHtml(tip)}"></div>`;
             })
             .join('');
 
-          const detailRows = [];
-          if (sum.ranges.normal.length) {
-            detailRows.push(`<div class="range-row"><span class="range-tag t-normal">正常：</span><span>${escapeHtml(sum.ranges.normal.join('、'))}</span></div>`);
-          }
-          if (sum.ranges.warning.length) {
-            detailRows.push(`<div class="range-row"><span class="range-tag t-warning">预警：</span><span>${escapeHtml(sum.ranges.warning.join('、'))}</span></div>`);
-          }
-          if (sum.ranges.stopped.length) {
-            detailRows.push(`<div class="range-row"><span class="range-tag t-stopped">停发：</span><span>${escapeHtml(sum.ranges.stopped.join('、'))}</span></div>`);
-          }
-          if (sum.ranges.off.length && sum.ranges.off.length < 24) {
-            detailRows.push(`<div class="range-row"><span class="range-tag t-off">非作业：</span><span>${escapeHtml(sum.ranges.off.join('、'))}</span></div>`);
-          }
-
           return `
-            <div class="fuel-item fuel-item-clickable ${badge.cardStatusClass}" data-open-depot="${escapeHtml(depot.id)}" data-open-fuel="${escapeHtml(fuel.id)}">
+            <div class="fuel-item ${badge.cardStatusClass}">
               <div class="fuel-top">
                 <span class="fuel-badge ${fuel.badgeClass}">${escapeHtml(fuel.name)}</span>
-                <span class="status-badge ${badge.badgeClass}">${escapeHtml(badge.label)}</span>
+                <div class="fuel-top-right">
+                  <span class="status-badge ${badge.badgeClass}">${escapeHtml(badge.label)}</span>
+                  <button
+                    type="button"
+                    class="btn-expand-fuel"
+                    data-expand-depot="${escapeHtml(depot.id)}"
+                    data-expand-fuel="${escapeHtml(fuel.id)}"
+                  >放大 ⤢</button>
+                </div>
               </div>
 
               <div class="pickup-time-box">
@@ -261,24 +380,20 @@
                 </div>
               </div>
 
-              <div class="range-list">${detailRows.join('')}</div>
+              <div class="range-list">${buildDetailRows(sum)}</div>
               ${fObj.note ? `<div class="fuel-note">备注：${escapeHtml(fObj.note)}</div>` : ''}
-              <div class="fuel-detail-hint">
-                <span>点击查看逐小时详细时间表</span>
-                <span>24h 明细 ›</span>
-              </div>
             </div>
           `;
         }).join('');
 
         return `
           <section class="depot-card">
-            <div class="depot-header" data-open-depot="${escapeHtml(depot.id)}" data-open-fuel="diesel" style="cursor: pointer;">
+            <div class="depot-header">
               <div class="depot-title-wrap">
                 <div class="depot-icon">${escapeHtml(depot.short)}</div>
                 <div>
                   <div class="depot-name">${escapeHtml(depotName)}</div>
-                  <div class="depot-tag">${escapeHtml(formatDateCn(dateStr))} · 点击任意油品卡片弹出完整 24 小时时间表</div>
+                  <div class="depot-tag">${escapeHtml(formatDateCn(dateStr))} · 点任意油品右上角「放大 ⤢」展开逐小时方框刻度</div>
                 </div>
               </div>
             </div>
@@ -642,11 +757,27 @@
       renderMain();
     });
 
-    // 点击任意油品卡片或油库标题，弹出该油库该油品的完整 24 小时详细时间表
+    // 行内放大 / 切换右侧压缩油品 / 还原三列 / 点击方框提示时段
     document.getElementById('mainContent').addEventListener('click', (e) => {
-      const cardTrigger = e.target.closest('[data-open-depot]');
-      if (cardTrigger) {
-        openFuelDetailModal(cardTrigger.dataset.openDepot, cardTrigger.dataset.openFuel || 'diesel');
+      const expandBtn = e.target.closest('[data-expand-depot]');
+      if (expandBtn) {
+        const dId = expandBtn.dataset.expandDepot;
+        const fId = expandBtn.dataset.expandFuel;
+        state.expandedByDepot[dId] = fId;
+        renderMain();
+        return;
+      }
+
+      const collapseBtn = e.target.closest('[data-collapse-depot]');
+      if (collapseBtn) {
+        delete state.expandedByDepot[collapseBtn.dataset.collapseDepot];
+        renderMain();
+        return;
+      }
+
+      const tipEl = e.target.closest('[data-tip]');
+      if (tipEl && tipEl.dataset.tip) {
+        showToast(tipEl.dataset.tip);
       }
     });
 
