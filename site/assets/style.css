@@ -1574,6 +1574,103 @@ body {
   border: 1px solid #cbd5e1;
 }
 
+/* ==================== 管理员排班日期选择与状态横幅 ==================== */
+.admin-day-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.admin-day-card {
+  border: 2px solid var(--border);
+  background: #f8fafc;
+  border-radius: 14px;
+  padding: 12px 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.16s ease;
+}
+
+.admin-day-card.active {
+  border-color: var(--blue-600);
+  background: var(--blue-50);
+  box-shadow: 0 6px 16px rgba(26, 86, 219, 0.14);
+}
+
+.admin-day-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.admin-day-card-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.admin-day-card-date {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.admin-date-banner {
+  border-radius: 12px;
+  padding: 11px 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  margin-top: 12px;
+  border: 1px solid transparent;
+}
+
+.admin-date-banner.mode-published {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.admin-date-banner.mode-draft {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.admin-date-banner.mode-new {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+
+.published-date-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.pub-date-chip {
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text-sub);
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pub-date-chip.active {
+  background: var(--navy-900);
+  border-color: var(--navy-900);
+  color: #ffffff;
+}
+
+
 
 
 

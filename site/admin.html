@@ -89,45 +89,68 @@
 
       <!-- ==================== Tab 1：排班录入与发布 ==================== -->
       <div id="panelSchedule">
-        <!-- Excel 表格一键导入区 -->
+        <!-- 第 1 步：明确选择排班日期（区分修改已发布 vs 新建次日表） -->
         <section class="card">
-          <strong style="font-size: 16px; display: block; margin-bottom: 10px;">方式一：上传 Excel 表格自动导入（推荐）</strong>
+          <strong style="font-size: 16px; display: block; margin-bottom: 10px;">第 1 步：选择要编辑或发布的日期</strong>
+
+          <div class="admin-day-cards">
+            <button class="admin-day-card" id="btnPickToday" type="button">
+              <div class="admin-day-card-top">
+                <span class="admin-day-card-title">当日排班</span>
+                <span class="status-badge badge-off" id="adminTodayBadge">--</span>
+              </div>
+              <div class="admin-day-card-date" id="adminTodayDateText">--</div>
+            </button>
+
+            <button class="admin-day-card active" id="btnPickTomorrow" type="button">
+              <div class="admin-day-card-top">
+                <span class="admin-day-card-title">次日排班</span>
+                <span class="status-badge badge-off" id="adminTomorrowBadge">--</span>
+              </div>
+              <div class="admin-day-card-date" id="adminTomorrowDateText">--</div>
+            </button>
+          </div>
+
+          <div class="form-grid cols-2">
+            <div class="field">
+              <label for="editDate">或任选其他日期（选已发布日期自动读取原表，选新日期自动建新表）</label>
+              <input id="editDate" type="date" />
+            </div>
+            <div class="field">
+              <label>快捷模板操作</label>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <button class="btn btn-secondary" id="btnCopyToday" type="button">套用当日排班</button>
+                <button class="btn btn-ghost" id="btnNewFreshTable" type="button">新建默认新表</button>
+                <button class="btn btn-ghost" id="btnClearAllOff" type="button">全部清空(非作业)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="published-date-chips" id="publishedDateChips"></div>
+
+          <!-- 醒目提示：当前正在改哪一天、是已发布修改还是新建 -->
+          <div class="admin-date-banner mode-new" id="activeDateBanner">
+            正在加载排班日期状态...
+          </div>
+        </section>
+
+        <!-- 第 2 步：导入 Excel 或直接涂色编辑 24 小时排班表 -->
+        <section class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+            <strong style="font-size: 16px;">第 2 步：录入或修改 <span id="editorTargetDateTitle" style="color: #1a56db;">--</span> 的 24 小时排班</strong>
+          </div>
+
           <div class="excel-dropzone" id="excelDropzone">
             <input id="excelFileInput" type="file" accept=".xlsx" style="display: none;" />
-            <div class="excel-drop-title">点击选择 或 直接拖入《工作簿2.xlsx》</div>
+            <div class="excel-drop-title">点击选择 或 直接拖入《工作簿2.xlsx》自动填充</div>
             <div class="excel-drop-sub">
               自动识别 A1 日期、宁波海能库 / 太仓阳鸿库 / 杭州梁运库、以及 24 小时底色（绿/黄/红/灰）
             </div>
           </div>
 
-          <div class="form-grid cols-2">
-            <div class="field">
-              <label for="editDate">排班日期（导入 Excel 会自动同步 A1 日期）</label>
-              <input id="editDate" type="date" />
-            </div>
-            <div class="field">
-              <label>快捷切换与模板</label>
-              <div style="display: flex; flex-wrap: wrap; gap: 8px;">
-                <button class="btn btn-ghost" id="btnPickTomorrow" type="button">编辑次日（15:00定时）</button>
-                <button class="btn btn-secondary" id="btnPickToday" type="button">修改当日（可随时更新）</button>
-                <button class="btn btn-ghost" id="btnCopyToday" type="button">套用当日排班</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="field" style="margin-top: 12px;">
-            <label for="editAnnouncement">顶部调度提示 / 公告（选填）</label>
-            <input id="editAnnouncement" type="text" placeholder="例如：明日太仓阳鸿库柴油 10:00 起卸船停发，请提前安排提货" />
-          </div>
-
-          <div id="draftStatusHint" style="margin-top: 10px; font-size: 12.5px; color: #475569;"></div>
-        </section>
-
-        <!-- 24 小时交互涂色表 -->
-        <section class="card">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
-            <strong style="font-size: 16px;">方式二：24小时排班色块表（导入后也可直接点击/拖动微调）</strong>
-            <button class="btn btn-ghost" id="btnFillNormal" type="button">重置为默认常规排班</button>
+          <div class="field" style="margin-bottom: 14px;">
+            <label for="editAnnouncement">该日顶部调度提示 / 公告（选填）</label>
+            <input id="editAnnouncement" type="text" placeholder="例如：太仓阳鸿库柴油 10:00 起卸船停发，请提前安排提货" />
           </div>
 
           <!-- 画笔工具栏 -->

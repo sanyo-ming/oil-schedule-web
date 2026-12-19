@@ -466,21 +466,114 @@
     return cloned;
   }
 
+  function getRelativeDayLabel(dateStr) {
+    const todayStr = getBeijingNow(0).dateStr;
+    const tomorrowStr = getBeijingNow(1).dateStr;
+    if (dateStr === todayStr) return '当日';
+    if (dateStr === tomorrowStr) return '次日';
+    return dateStr < todayStr ? '历史日期' : '未来日期';
+  }
+
+  function updateDateSelectionUI(mode, extraNote) {
+    const today = getBeijingNow(0);
+    const tomorrow = getBeijingNow(1);
+    const schedules = (state.sourceData && state.sourceData.schedules) || {};
+    const curDate = state.currentDate;
+    const relLabel = getRelativeDayLabel(curDate);
+    const shortCn = formatDateCn(curDate);
+
+    // 1. 更新当日 / 次日快捷卡片的高亮与状态徽章
+    document.getElementById('adminTodayDateText').textContent = `${today.dateStr} (${today.weekday})`;
+    document.getElementById('adminTomorrowDateText').textContent = `${tomorrow.dateStr} (${tomorrow.weekday})`;
+
+    const todayPublished = Boolean(schedules[today.dateStr]);
+    const tomorrowPublished = Boolean(schedules[tomorrow.dateStr]);
+
+    const todayBadge = document.getElementById('adminTodayBadge');
+    todayBadge.textContent = todayPublished ? '已发布' : '未发布';
+    todayBadge.className = `status-badge ${todayPublished ? 'badge-normal' : 'badge-off'}`;
+
+    const tomorrowBadge = document.getElementById('adminTomorrowBadge');
+    if (tomorrowPublished) {
+      tomorrowBadge.textContent = '已发布';
+      tomorrowBadge.className = 'status-badge badge-normal';
+    } else if (curDate === tomorrow.dateStr && mode === 'draft') {
+      tomorrowBadge.textContent = '草稿待15:00';
+      tomorrowBadge.className = 'status-badge badge-warning';
+    } else {
+      tomorrowBadge.textContent = '未发布·新建';
+      tomorrowBadge.className = 'status-badge badge-off';
+    }
+
+    document.getElementById('btnPickToday').classList.toggle('active', curDate === today.dateStr);
+    document.getElementById('btnPickTomorrow').classList.toggle('active', curDate === tomorrow.dateStr);
+
+    // 2. 渲染已发布日期快捷切换胶囊（方便一键切到任意已发布日期实时修改）
+    const pubDates = Object.keys(schedules).sort().reverse();
+    const chipsEl = document.getElementById('publishedDateChips');
+    if (pubDates.length > 0) {
+      chipsEl.innerHTML =
+        `<span style="font-size:12px; color:#64748b; font-weight:600;">已发布排班（点选读取修改）：</span>` +
+        pubDates
+          .map((d) => {
+            const tag = d === today.dateStr ? '当日' : d === tomorrow.dateStr ? '次日' : '';
+            return `<button type="button" class="pub-date-chip ${d === curDate ? 'active' : ''}" data-pick-date="${escapeHtml(d)}">${escapeHtml(d)}${tag ? '·' + tag : ''}</button>`;
+          })
+          .join('');
+    } else {
+      chipsEl.innerHTML = '';
+    }
+
+    // 3. 更新醒目状态横幅 + 表格正上方目标日期标题
+    const banner = document.getElementById('activeDateBanner');
+    const titleSpan = document.getElementById('editorTargetDateTitle');
+    const modeTagMap = {
+      published: '已发布·实时修改',
+      draft: '草稿·待15:00发',
+      new: '未发布·新建排班'
+    };
+    titleSpan.textContent = `${curDate} ${relLabel}（${modeTagMap[mode] || ''}）`;
+
+    if (mode === 'published') {
+      const pubAt = (schedules[curDate] && schedules[curDate].publishedAt) || '--';
+      banner.className = 'admin-date-banner mode-published';
+      banner.innerHTML = `<strong>当前操作：修改【已发布】的 ${escapeHtml(curDate)}（${escapeHtml(relLabel)} · ${escapeHtml(shortCn)}）</strong><br/>已自动读取线上原排班（原发布于 ${escapeHtml(pubAt)}），直接涂改或重新导入 Excel 后点下方绿色按钮即可实时更新生效。${extraNote ? '<br/>' + escapeHtml(extraNote) : ''}`;
+    } else if (mode === 'draft') {
+      banner.className = 'admin-date-banner mode-draft';
+      banner.innerHTML = `<strong>当前操作：编辑【待发布草稿】${escapeHtml(curDate)}（${escapeHtml(relLabel)} · ${escapeHtml(shortCn)}）</strong><br/>客户目前看不到此草稿，将于每日 15:00 自动定时发布；也可直接点下方绿色按钮立即提前发布。${extraNote ? '<br/>' + escapeHtml(extraNote) : ''}`;
+    } else {
+      banner.className = 'admin-date-banner mode-new';
+      banner.innerHTML = `<strong>当前操作：【新建排班表】${escapeHtml(curDate)}（${escapeHtml(relLabel)} · ${escapeHtml(shortCn)}）</strong><br/>该日期尚未发布，已为您建立全新状态表（未混入其他天旧数据）。请拖入 Excel 或用下方画笔编制。${extraNote ? '<br/>' + escapeHtml(extraNote) : ''}`;
+    }
+
+    // 4. 在两个发布按钮上直接标注具体日期，彻底避免误发
+    const shortMd = curDate.slice(5);
+    const btnDraft = document.getElementById('btnSaveDraft');
+    const btnNow = document.getElementById('btnPublishNow');
+    btnDraft.textContent = `加密存为 ${shortMd}（${relLabel}）草稿（等15:00自动发）`;
+    btnNow.textContent =
+      mode === 'published'
+        ? `立即加密更新 ${shortMd}（${relLabel}）线上排班（实时生效）`
+        : `立即加密发布 ${shortMd}（${relLabel}）新排班（马上生效）`;
+  }
+
   async function loadScheduleForDate(dateStr) {
     state.currentDate = dateStr;
     document.getElementById('editDate').value = dateStr;
-    const hint = document.getElementById('draftStatusHint');
-    hint.textContent = '正在加载该日期排班...';
+    const banner = document.getElementById('activeDateBanner');
+    banner.className = 'admin-date-banner mode-new';
+    banner.textContent = `正在加载 ${dateStr} 排班状态...`;
 
     const { masterKey } = getConn();
 
+    // 1. 优先检查是否已有该日期的待发布草稿
     if (hasGitHubConn() && masterKey) {
       try {
         const draftFile = await ghGetFile(`drafts/${dateStr}.enc.json`);
         if (draftFile) {
           const draftObj = await decryptWithPassword(JSON.parse(draftFile.content), masterKey);
           renderEditor(draftObj);
-          hint.textContent = `已加载云端加密草稿（drafts/${dateStr}.enc.json），将在每日 15:00 自动发布。`;
+          updateDateSelectionUI('draft', `来源：云端加密草稿 drafts/${dateStr}.enc.json`);
           return;
         }
       } catch (e) {
@@ -491,7 +584,7 @@
         const localDrafts = JSON.parse(localStorage.getItem(LOCAL_DRAFTS_KEY) || '{}');
         if (localDrafts[dateStr]) {
           renderEditor(localDrafts[dateStr]);
-          hint.textContent = `已加载本机演练草稿（${dateStr}）。`;
+          updateDateSelectionUI('draft', '来源：本机演练草稿');
           return;
         }
       } catch (e) {
@@ -499,15 +592,17 @@
       }
     }
 
+    // 2. 若该日期已发布，读取之前已经发布的状态表用于实时修改
     const schedules = (state.sourceData && state.sourceData.schedules) || {};
     if (schedules[dateStr]) {
       renderEditor(JSON.parse(JSON.stringify(schedules[dateStr])));
-      hint.textContent = `当前正在编辑【已发布】的 ${formatDateCn(dateStr)} 排班数据。`;
+      updateDateSelectionUI('published');
       return;
     }
 
+    // 3. 若该日期尚未发布（如新建明天排班），建立全新状态表
     renderEditor(createEmptyDaySchedule(dateStr));
-    hint.textContent = `${formatDateCn(dateStr)} 暂无排班，可直接拖入 Excel 表格自动导入或点「套用当日排班」。`;
+    updateDateSelectionUI('new');
   }
 
   // ==================== Excel 文件导入处理 ====================
@@ -525,9 +620,13 @@
         document.getElementById('editDate').value = parsed.date;
       }
       renderEditor(parsed);
-      const dateTip = parsed.date ? `日期 ${parsed.date}，` : '未在 A1 检测到日期（请手动核对上方日期），';
-      document.getElementById('draftStatusHint').textContent =
-        `已成功解析《${file.name}》：${dateTip}识别 ${parsed._meta.parsedHourRows} 个时段、${parsed._meta.columnsMatched} 列油品、${parsed._meta.legendMatched} 种图例颜色。核对无误后请点击下方保存草稿或立即发布！`;
+      const schedules = (state.sourceData && state.sourceData.schedules) || {};
+      const nextMode = schedules[state.currentDate] ? 'published' : 'new';
+      const dateTip = parsed.date ? `已同步 A1 日期 ${parsed.date}` : '未在 A1 检测到日期，请核对上方所选日期';
+      updateDateSelectionUI(
+        nextMode,
+        `已导入《${file.name}》（${dateTip}，解析 ${parsed._meta.parsedHourRows} 小时 × ${parsed._meta.columnsMatched} 列）。核对无误后请点下方按钮保存或发布。`
+      );
       showToast(`导入成功！已解析 ${parsed._meta.parsedHourRows} 小时排班`);
     } catch (err) {
       alert(`解析 Excel 失败：${err.message}`);
@@ -821,8 +920,7 @@
         `draft: encrypted schedule for ${state.currentDate}`
       );
       showToast(`加密草稿已存至 GitHub，将在每日 15:00 自动发布！`);
-      document.getElementById('draftStatusHint').textContent =
-        `已加密保存至 ${path}（客户与陌生人均无法提前看到，每天 15:00 自动发布）。`;
+      updateDateSelectionUI('draft', `已加密保存至 ${path}（客户目前看不到，每日 15:00 自动发布）`);
     } catch (err) {
       alert(`保存草稿失败：${err.message}`);
     } finally {
@@ -835,7 +933,10 @@
     schedule.publishedAt = getBeijingNow(0).fullStr;
     state.sourceData.schedules = state.sourceData.schedules || {};
     state.sourceData.schedules[state.currentDate] = schedule;
-    await publishBundleAndVault({ commitReason: `schedule ${state.currentDate}` });
+    const ok = await publishBundleAndVault({ commitReason: `schedule ${state.currentDate}` });
+    if (ok) {
+      updateDateSelectionUI('published', `刚刚于 ${schedule.publishedAt} 完成加密发布`);
+    }
   }
 
   function bindEvents() {
@@ -951,23 +1052,37 @@
     document.getElementById('btnPickToday').addEventListener('click', () => {
       loadScheduleForDate(getBeijingNow(0).dateStr);
     });
+    document.getElementById('publishedDateChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-pick-date]');
+      if (chip) loadScheduleForDate(chip.dataset.pickDate);
+    });
     document.getElementById('btnCopyToday').addEventListener('click', () => {
       const todayStr = getBeijingNow(0).dateStr;
       const todayData = state.sourceData && state.sourceData.schedules && state.sourceData.schedules[todayStr];
       if (!todayData) {
         renderEditor(createEmptyDaySchedule(state.currentDate));
-        showToast('未找到当日排班，已加载默认模板');
+        showToast('未找到当日排班，已加载默认新表');
         return;
       }
       const cloned = JSON.parse(JSON.stringify(todayData));
       cloned.date = state.currentDate;
       cloned.publishedAt = '';
       renderEditor(cloned);
-      showToast('已套用当日排班');
+      showToast('已套用当日排班到当前编辑表');
     });
-    document.getElementById('btnFillNormal').addEventListener('click', () => {
+    document.getElementById('btnNewFreshTable').addEventListener('click', () => {
       renderEditor(createEmptyDaySchedule(state.currentDate));
-      showToast('已重置为三库常规作业时段');
+      showToast('已重置为全新常规排班表');
+    });
+    document.getElementById('btnClearAllOff').addEventListener('click', () => {
+      const blank = createEmptyDaySchedule(state.currentDate);
+      DEPOTS.forEach((d) => {
+        FUELS.forEach((f) => {
+          blank.depots[d.id].fuels[f.id].hours = new Array(24).fill('off');
+        });
+      });
+      renderEditor(blank);
+      showToast('已全部清空为「非作业时间」，请用画笔重新涂色');
     });
 
     // 排班发布
