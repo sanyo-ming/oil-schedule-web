@@ -8,7 +8,7 @@ window.OilCommon = (function () {
     { id: 'ningbo', name: '宁波海能库', short: '甬' },
     { id: 'taicang', name: '太仓阳鸿库', short: '太' },
     { id: 'hangzhou', name: '杭州梁运库', short: '杭' },
-    { id: 'taizhou', name: '台州库', short: '台' }
+    { id: 'taizhou', name: '台州远洲库', short: '台' }
   ];
 
   const FUELS = [
@@ -131,6 +131,16 @@ window.OilCommon = (function () {
     return result;
   }
 
+  function resolveDepotName(depotId, rawName) {
+    const clean = String(rawName || '').trim();
+    if (depotId === 'taizhou' && (!clean || clean === '台州库')) {
+      return '台州远洲库';
+    }
+    if (clean) return clean;
+    const found = DEPOTS.find((d) => d.id === depotId);
+    return found ? found.name : depotId;
+  }
+
   function getVisibleDepots(dataObj) {
     const vis = getDepotVisibilityMap(dataObj);
     return DEPOTS.filter((d) => vis[d.id] !== false);
@@ -218,7 +228,7 @@ window.OilCommon = (function () {
       for (let s = 10; s < SLOT_COUNT; s += 1) arr[s] = 'normal';
       return arr;
     }
-    // 杭州库、台州库默认 06:00-17:00
+    // 杭州梁运库、台州远洲库默认 06:00-17:00
     for (let s = 12; s < 34; s += 1) arr[s] = 'normal';
     return arr;
   }
@@ -258,7 +268,7 @@ window.OilCommon = (function () {
     }
     depotsToShow.forEach((depot) => {
       const dInfo = (dayData.depots && dayData.depots[depot.id]) || { name: depot.name, fuels: {} };
-      lines.push(`\n■ ${dInfo.name || depot.name}`);
+      lines.push(`\n■ ${resolveDepotName(depot.id, dInfo.name)}`);
       FUELS.forEach((fuel) => {
         const fObj = (dInfo.fuels && dInfo.fuels[fuel.id]) || {};
         const slots = normalizeSlots(fObj);
@@ -351,6 +361,7 @@ window.OilCommon = (function () {
     formatHourRange,
     formatDurationFromSlots,
     getDepotVisibilityMap,
+    resolveDepotName,
     getVisibleDepots,
     normalizeSlots,
     normalizeHours: normalizeSlots,

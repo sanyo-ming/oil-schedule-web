@@ -57,7 +57,7 @@ function makeDay(dateStr, publishedAt, announcement, p) {
         }
       },
       taizhou: {
-        name: '台州库',
+        name: '台州远洲库',
         fuels: {
           diesel: { slots: decodePattern24To48(p.tz_d || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' },
           gas92: { slots: decodePattern24To48(p.tz_92 || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' },

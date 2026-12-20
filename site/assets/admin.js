@@ -14,6 +14,7 @@
     formatDateCn,
     formatSlotRange,
     getDepotVisibilityMap,
+    resolveDepotName,
     normalizeSlots,
     createEmptyDaySchedule,
     buildShareText,
@@ -105,7 +106,7 @@
             }
           },
           taizhou: {
-            name: '台州库',
+            name: '台州远洲库',
             fuels: {
               diesel: { slots: decode24To48(patterns.tz_d || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' },
               gas92: { slots: decode24To48(patterns.tz_92 || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' },
@@ -335,12 +336,13 @@
     const vis = getDepotVisibilityMap(state.sourceData);
     grid.innerHTML = DEPOTS.map((d) => {
       const isOn = vis[d.id] !== false;
-      const customName =
-        (state.editingSchedule &&
+      const customName = resolveDepotName(
+        d.id,
+        state.editingSchedule &&
           state.editingSchedule.depots &&
           state.editingSchedule.depots[d.id] &&
-          state.editingSchedule.depots[d.id].name) ||
-        d.name;
+          state.editingSchedule.depots[d.id].name
+      );
       return `
         <button
           type="button"
@@ -435,7 +437,7 @@
     DEPOTS.forEach((d) => {
       const srcDepot = raw.depots && raw.depots[d.id];
       if (!srcDepot) return;
-      base.depots[d.id].name = srcDepot.name || d.name;
+      base.depots[d.id].name = resolveDepotName(d.id, srcDepot.name);
       FUELS.forEach((f) => {
         const srcFuel = srcDepot.fuels && srcDepot.fuels[f.id];
         base.depots[d.id].fuels[f.id] = {
@@ -675,7 +677,7 @@
         state.currentDate = parsed.date;
         document.getElementById('editDate').value = parsed.date;
       }
-      // 若导入的 Excel 仅含部分油库（如旧 3 库表未含台州库），保留当前编辑表里未在 Excel 中出现的油库数据
+      // 若导入的 Excel 仅含部分油库（如旧 3 库表未含台州远洲库），保留当前编辑表里未在 Excel 中出现的油库数据
       const matchedSet = new Set((parsed._meta && parsed._meta.matchedDepotIds) || []);
       if (state.editingSchedule && matchedSet.size > 0) {
         DEPOTS.forEach((d) => {

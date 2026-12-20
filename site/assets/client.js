@@ -13,6 +13,7 @@
     formatSlotRange,
     formatDurationFromSlots,
     getVisibleDepots,
+    resolveDepotName,
     normalizeSlots,
     summarizeSlotsByStatus,
     showToast,
@@ -74,7 +75,7 @@
     if (subtitleEl) {
       const names = enabledDepots.map((d) => {
         const customName = daySchedule && daySchedule.depots && daySchedule.depots[d.id] && daySchedule.depots[d.id].name;
-        return customName || d.name;
+        return resolveDepotName(d.id, customName);
       });
       subtitleEl.textContent = names.length
         ? `${names.join(' · ')} ｜ 每半小时档只读查询`
@@ -89,7 +90,7 @@
     enabledDepots.forEach((d) => {
       const customName = daySchedule && daySchedule.depots && daySchedule.depots[d.id] && daySchedule.depots[d.id].name;
       chips.push(
-        `<button class="filter-chip ${state.selectedDepot === d.id ? 'active' : ''}" type="button" data-depot="${escapeHtml(d.id)}">${escapeHtml(customName || d.name)}</button>`
+        `<button class="filter-chip ${state.selectedDepot === d.id ? 'active' : ''}" type="button" data-depot="${escapeHtml(d.id)}">${escapeHtml(resolveDepotName(d.id, customName))}</button>`
       );
     });
     row.innerHTML = chips.join('');
@@ -253,7 +254,7 @@
 
   function renderSingleDepotCard(depot, daySchedule, dateStr, isToday, nowSlot, animateWave) {
     const dInfo = (daySchedule.depots && daySchedule.depots[depot.id]) || { name: depot.name, fuels: {} };
-    const depotName = dInfo.name || depot.name;
+    const depotName = resolveDepotName(depot.id, dInfo.name);
     const expandedFuelId = state.expandedByDepot[depot.id] || '';
     const nowRangeLabel = formatSlotRange(nowSlot, nowSlot + 1);
 
@@ -552,7 +553,7 @@
   function renderMatrixView(daySchedule, dateStr, visibleDepots, isToday, nowSlot) {
     const topHeaders = visibleDepots
       .map((d) => {
-        const dName = (daySchedule.depots && daySchedule.depots[d.id] && daySchedule.depots[d.id].name) || d.name;
+        const dName = resolveDepotName(d.id, daySchedule.depots && daySchedule.depots[d.id] && daySchedule.depots[d.id].name);
         return `<th class="th-depot" colspan="3">${escapeHtml(dName)}</th>`;
       })
       .join('');

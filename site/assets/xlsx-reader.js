@@ -376,7 +376,7 @@
       ningbo: '宁波海能库',
       taicang: '太仓阳鸿库',
       hangzhou: '杭州梁运库',
-      taizhou: '台州库'
+      taizhou: '台州远洲库'
     };
 
     for (let c = 2; c <= 20; c += 1) {
