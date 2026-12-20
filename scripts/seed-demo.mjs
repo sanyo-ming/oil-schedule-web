@@ -16,9 +16,14 @@ function getBeijingDate(offsetDays = 0) {
   return `${bj.getFullYear()}-${pad(bj.getMonth() + 1)}-${pad(bj.getDate())}`;
 }
 
-function decodePattern(str) {
+function decodePattern24To48(str) {
   const map = { N: 'normal', W: 'warning', S: 'stopped', O: 'off' };
-  return str.split('').map((ch) => map[ch] || 'off');
+  const out = [];
+  str.split('').forEach((ch) => {
+    const st = map[ch] || 'off';
+    out.push(st, st);
+  });
+  return out;
 }
 
 function makeDay(dateStr, publishedAt, announcement, p) {
@@ -30,25 +35,33 @@ function makeDay(dateStr, publishedAt, announcement, p) {
       ningbo: {
         name: '宁波海能库',
         fuels: {
-          diesel: { hours: decodePattern(p.nb_d), note: '' },
-          gas92: { hours: decodePattern(p.nb_92), note: '' },
-          gas95: { hours: decodePattern(p.nb_95), note: '' }
+          diesel: { slots: decodePattern24To48(p.nb_d), note: '' },
+          gas92: { slots: decodePattern24To48(p.nb_92), note: '' },
+          gas95: { slots: decodePattern24To48(p.nb_95), note: '' }
         }
       },
       taicang: {
         name: '太仓阳鸿库',
         fuels: {
-          diesel: { hours: decodePattern(p.tc_d), note: '' },
-          gas92: { hours: decodePattern(p.tc_92), note: '' },
-          gas95: { hours: decodePattern(p.tc_95), note: '' }
+          diesel: { slots: decodePattern24To48(p.tc_d), note: '' },
+          gas92: { slots: decodePattern24To48(p.tc_92), note: '' },
+          gas95: { slots: decodePattern24To48(p.tc_95), note: '' }
         }
       },
       hangzhou: {
         name: '杭州梁运库',
         fuels: {
-          diesel: { hours: decodePattern(p.hz_d), note: '' },
-          gas92: { hours: decodePattern(p.hz_92), note: '' },
-          gas95: { hours: decodePattern(p.hz_95), note: '' }
+          diesel: { slots: decodePattern24To48(p.hz_d), note: '' },
+          gas92: { slots: decodePattern24To48(p.hz_92), note: '' },
+          gas95: { slots: decodePattern24To48(p.hz_95), note: '' }
+        }
+      },
+      taizhou: {
+        name: '台州库',
+        fuels: {
+          diesel: { slots: decodePattern24To48(p.tz_d || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' },
+          gas92: { slots: decodePattern24To48(p.tz_92 || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' },
+          gas95: { slots: decodePattern24To48(p.tz_95 || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' }
         }
       }
     }
@@ -118,6 +131,12 @@ async function seed() {
     siteTitle: '油库提货时间查询',
     publishTimeText: '15:00',
     updatedAt: `${today} 15:00:00`,
+    depotVisibility: {
+      ningbo: true,
+      taicang: true,
+      hangzhou: true,
+      taizhou: true
+    },
     notices: [
       {
         id: 'n_demo_1',

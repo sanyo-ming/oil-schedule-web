@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>管理员排班与客户权限台 · 油库提货时间</title>
-  <link rel="stylesheet" href="./assets/style.css?v=20261219-8" />
+  <link rel="stylesheet" href="./assets/style.css?v=20261220-1" />
 </head>
 <body>
   <div class="page-shell">
@@ -89,6 +89,22 @@
 
       <!-- ==================== Tab 1：排班录入与发布 ==================== -->
       <div id="panelSchedule">
+        <!-- 油库展示开关控制 -->
+        <section class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px;">
+            <div>
+              <strong style="font-size: 16px;">油库展示开关（控制客户页显示哪些油库）</strong>
+              <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
+                点击下方油库卡片即可切换「展示中 / 已隐藏」，关闭后的油库不会出现在客户首页、筛选栏和总表中。
+              </div>
+            </div>
+            <button class="btn btn-success" id="btnSaveDepotVis" type="button" style="padding: 8px 14px; font-size: 13px;">
+              保存展示设置并立即生效
+            </button>
+          </div>
+          <div class="depot-vis-grid" id="depotVisibilityGrid"></div>
+        </section>
+
         <!-- 第 1 步：明确选择排班日期（区分修改已发布 vs 新建次日表） -->
         <section class="card">
           <strong style="font-size: 16px; display: block; margin-bottom: 10px;">第 1 步：选择要编辑或发布的日期</strong>
@@ -134,17 +150,17 @@
           </div>
         </section>
 
-        <!-- 第 2 步：导入 Excel 或直接涂色编辑 24 小时排班表 -->
+        <!-- 第 2 步：导入 Excel 或直接涂色编辑 48 档半小时排班表 -->
         <section class="card">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
-            <strong style="font-size: 16px;">第 2 步：录入或修改 <span id="editorTargetDateTitle" style="color: #1a56db;">--</span> 的 24 小时排班</strong>
+            <strong style="font-size: 16px;">第 2 步：录入或修改 <span id="editorTargetDateTitle" style="color: #1a56db;">--</span> 的半小时排班（48档）</strong>
           </div>
 
           <div class="excel-dropzone" id="excelDropzone">
             <input id="excelFileInput" type="file" accept=".xlsx" style="display: none;" />
-            <div class="excel-drop-title">点击选择 或 直接拖入《工作簿2.xlsx》自动填充</div>
+            <div class="excel-drop-title">点击选择 或 直接拖入排班 Excel（.xlsx）自动填充</div>
             <div class="excel-drop-sub">
-              自动识别 A1 日期、宁波海能库 / 太仓阳鸿库 / 杭州梁运库、以及 24 小时底色（绿/黄/红/灰）
+              自动识别 A1 日期、宁波海能库 / 太仓阳鸿库 / 杭州梁运库 / 台州库，同时兼容 48 行半小时表与 24 行整小时表
             </div>
           </div>
 
@@ -295,11 +311,11 @@
     </div>
   </div>
 
-  <script src="./data/published-enc-fallback.js?v=20261219-8"></script>
-  <script src="./assets/xlsx-reader.js?v=20261219-8"></script>
-  <script src="./assets/doc-reader.js?v=20261219-8"></script>
-  <script src="./assets/crypto.js?v=20261219-8"></script>
-  <script src="./assets/common.js?v=20261219-8"></script>
-  <script src="./assets/admin.js?v=20261219-8"></script>
+  <script src="./data/published-enc-fallback.js?v=20261220-1"></script>
+  <script src="./assets/xlsx-reader.js?v=20261220-1"></script>
+  <script src="./assets/doc-reader.js?v=20261220-1"></script>
+  <script src="./assets/crypto.js?v=20261220-1"></script>
+  <script src="./assets/common.js?v=20261220-1"></script>
+  <script src="./assets/admin.js?v=20261220-1"></script>
 </body>
 </html>

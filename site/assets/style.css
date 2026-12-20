@@ -964,8 +964,8 @@ body {
 
 .timeline-24-bar {
   display: grid;
-  grid-template-columns: repeat(24, 1fr);
-  gap: 2px;
+  grid-template-columns: repeat(48, 1fr);
+  gap: 1px;
   height: 22px;
   padding: 2px;
   background: #f8fafc;
@@ -974,7 +974,7 @@ body {
 }
 
 .tl-cell {
-  border-radius: 3px;
+  border-radius: 2px;
   position: relative;
 }
 
@@ -1411,28 +1411,28 @@ body {
   flex-shrink: 0;
 }
 
-/* 放大后的 24 个方框 + 每个方框正下方对应小时刻度 */
+/* 放大后的 48 个半小时方框 + 每个方框正下方对应精确时间（00:00 / 00:30 ...） */
 .expanded-24-grid {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 6px 4px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 7px 4px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 10px 8px 8px;
 }
 
-@media (min-width: 560px) {
+@media (min-width: 540px) {
   .expanded-24-grid {
-    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 }
 
-@media (min-width: 880px) {
+@media (min-width: 840px) {
   .expanded-24-grid {
-    grid-template-columns: repeat(24, minmax(0, 1fr));
-    gap: 4px 3px;
-    padding: 10px 8px;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 8px 5px;
+    padding: 12px 10px;
   }
 }
 
@@ -1440,13 +1440,13 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   cursor: pointer;
 }
 
 .hour-box-square {
   width: 100%;
-  height: 28px;
+  height: 26px;
   border-radius: 6px;
   display: flex;
   align-items: center;
@@ -1468,11 +1468,17 @@ body {
 }
 
 .hour-box-time {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   color: var(--text-sub);
   line-height: 1;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hour-box-item.is-half .hour-box-time {
+  color: var(--text-muted);
+  font-weight: 600;
 }
 
 .hour-box-item.is-now-item .hour-box-time {
@@ -1512,8 +1518,8 @@ body {
 
 .expanded-24-grid.animate-wave .hour-box-item {
   opacity: 0;
-  animation: hourBoxReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  animation-delay: calc(var(--i, 0) * 12ms);
+  animation: hourBoxReveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: calc(var(--i, 0) * 6ms);
 }
 
 @keyframes fadeSlideIn {
@@ -1895,6 +1901,83 @@ body {
   border-color: var(--navy-900);
   color: #ffffff;
 }
+
+/* ==================== 管理员油库展示开关网格 ==================== */
+.depot-vis-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+@media (min-width: 680px) {
+  .depot-vis-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.depot-vis-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: #ffffff;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.depot-vis-card.is-on {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.depot-vis-card.is-off {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  opacity: 0.72;
+}
+
+.depot-vis-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.depot-vis-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.depot-vis-state {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.depot-vis-card.is-on .depot-vis-state {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.depot-vis-card.is-off .depot-vis-state {
+  background: #e2e8f0;
+  color: #64748b;
+}
+
+.matrix-table .th-depot-hidden {
+  background: #64748b;
+}
+
 
 
 

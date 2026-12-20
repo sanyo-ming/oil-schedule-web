@@ -312,7 +312,8 @@
     if (s.includes('宁波')) return 'ningbo';
     if (s.includes('太仓')) return 'taicang';
     if (s.includes('杭州')) return 'hangzhou';
-    return ['ningbo', 'taicang', 'hangzhou'][fallbackIndex] || `depot_${fallbackIndex}`;
+    if (s.includes('台州')) return 'taizhou';
+    return ['ningbo', 'taicang', 'hangzhou', 'taizhou'][fallbackIndex] || `depot_${fallbackIndex}`;
   }
 
   function matchFuelId(fuelText, fallbackIndex) {
@@ -374,10 +375,11 @@
     const depotNames = {
       ningbo: '宁波海能库',
       taicang: '太仓阳鸿库',
-      hangzhou: '杭州梁运库'
+      hangzhou: '杭州梁运库',
+      taizhou: '台州库'
     };
 
-    for (let c = 2; c <= 16; c += 1) {
+    for (let c = 2; c <= 20; c += 1) {
       const topVal = grid[1] && grid[1][c] ? grid[1][c].value : '';
       const fuelVal = grid[2] && grid[2][c] ? grid[2][c].value : '';
       if (topVal) {
@@ -395,56 +397,52 @@
       throw new Error('未识别到油库和油品表头（请确保第1行为油库名、第2行为柴油/92#汽油/95#汽油）');
     }
 
-    // 4. 初始化 3 库 × 3 油品的 24 小时数组
+    // 4. 初始化 4 库 × 3 油品的 48 个半小时数组
+    const makeEmptyFuels = () => ({
+      diesel: { slots: new Array(48).fill('off'), note: '' },
+      gas92: { slots: new Array(48).fill('off'), note: '' },
+      gas95: { slots: new Array(48).fill('off'), note: '' }
+    });
     const depots = {
-      ningbo: {
-        name: depotNames.ningbo,
-        fuels: {
-          diesel: { hours: new Array(24).fill('off'), note: '' },
-          gas92: { hours: new Array(24).fill('off'), note: '' },
-          gas95: { hours: new Array(24).fill('off'), note: '' }
-        }
-      },
-      taicang: {
-        name: depotNames.taicang,
-        fuels: {
-          diesel: { hours: new Array(24).fill('off'), note: '' },
-          gas92: { hours: new Array(24).fill('off'), note: '' },
-          gas95: { hours: new Array(24).fill('off'), note: '' }
-        }
-      },
-      hangzhou: {
-        name: depotNames.hangzhou,
-        fuels: {
-          diesel: { hours: new Array(24).fill('off'), note: '' },
-          gas92: { hours: new Array(24).fill('off'), note: '' },
-          gas95: { hours: new Array(24).fill('off'), note: '' }
-        }
-      }
+      ningbo: { name: depotNames.ningbo, fuels: makeEmptyFuels() },
+      taicang: { name: depotNames.taicang, fuels: makeEmptyFuels() },
+      hangzhou: { name: depotNames.hangzhou, fuels: makeEmptyFuels() },
+      taizhou: { name: depotNames.taizhou, fuels: makeEmptyFuels() }
     };
 
-    // 5. 解析 24 小时行（匹配如 0:00-1:00 ~ 23:00-24:00）
-    let parsedHourRows = 0;
+    // 5. 解析时段行：同时兼容 48 行半小时表（0:00-0:30 ~ 23:30-24:00）和 24 行整小时表（0:00-1:00 ~ 23:00-24:00）
+    let parsedSlotRows = 0;
+    const matchedDepotIds = Array.from(new Set(colMappings.map((m) => m.depotId)));
+
     for (const r of allRowNums) {
       const label = grid[r][1] ? grid[r][1].value : '';
-      const hm = label.match(/^(\d{1,2})\s*[:：]\s*00\s*[-~—至]/);
-      if (!hm) continue;
-      const hour = Number(hm[1]);
-      if (hour < 0 || hour > 23) continue;
+      const tm = label.match(/^(\d{1,2})\s*[:：]\s*(\d{2})\s*[-~—至]\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
+      if (!tm) continue;
 
-      parsedHourRows += 1;
+      const startMins = Number(tm[1]) * 60 + Number(tm[2]);
+      const endMins = Number(tm[3]) * 60 + Number(tm[4]);
+      if (startMins < 0 || startMins >= 1440 || endMins <= startMins) continue;
+
+      const startSlot = Math.floor(startMins / 30);
+      const endSlot = Math.min(48, Math.max(startSlot + 1, Math.ceil(endMins / 30)));
+      parsedSlotRows += 1;
+
       for (const mapping of colMappings) {
         const cell = grid[r][mapping.col];
         const sig = cell ? cell.fillSig : 'none';
         const status = fillToStatus[sig] || classifyFillFallback(sig);
-        if (depots[mapping.depotId] && depots[mapping.depotId].fuels[mapping.fuelId]) {
-          depots[mapping.depotId].fuels[mapping.fuelId].hours[hour] = status;
+        const targetFuel =
+          depots[mapping.depotId] && depots[mapping.depotId].fuels[mapping.fuelId];
+        if (targetFuel) {
+          for (let s = startSlot; s < endSlot; s += 1) {
+            targetFuel.slots[s] = status;
+          }
         }
       }
     }
 
-    if (parsedHourRows === 0) {
-      throw new Error('未识别到 0:00-1:00 至 23:00-24:00 时段行，请确认表格格式与《工作簿2.xlsx》一致');
+    if (parsedSlotRows === 0) {
+      throw new Error('未识别到时间段行（支持 0:00-0:30 半小时表 或 0:00-1:00 整小时表）');
     }
 
     return {
@@ -453,9 +451,10 @@
       announcement: '',
       depots,
       _meta: {
-        parsedHourRows,
+        parsedHourRows: parsedSlotRows,
         columnsMatched: colMappings.length,
-        legendMatched: Object.keys(fillToStatus).length
+        legendMatched: Object.keys(fillToStatus).length,
+        matchedDepotIds
       }
     };
   }

@@ -1,5 +1,6 @@
 (function () {
   const {
+    SLOT_COUNT,
     DEPOTS,
     FUELS,
     HOUR_STATUS,
@@ -11,7 +12,9 @@
     ADMIN_BRIDGE_KEY,
     getBeijingNow,
     formatDateCn,
-    normalizeHours,
+    formatSlotRange,
+    getDepotVisibilityMap,
+    normalizeSlots,
     createEmptyDaySchedule,
     buildShareText,
     showToast,
@@ -64,8 +67,14 @@
     const today = getBeijingNow(0).dateStr;
     const tomorrow = getBeijingNow(1).dateStr;
     const makeDayFromPattern = (dateStr, publishedAt, announcement, patterns) => {
-      const decode = (str) =>
-        str.split('').map((ch) => ({ N: 'normal', W: 'warning', S: 'stopped', O: 'off' }[ch] || 'off'));
+      const decode24To48 = (str) => {
+        const out = [];
+        str.split('').forEach((ch) => {
+          const st = { N: 'normal', W: 'warning', S: 'stopped', O: 'off' }[ch] || 'off';
+          out.push(st, st);
+        });
+        return out;
+      };
       return {
         date: dateStr,
         publishedAt,
@@ -74,25 +83,33 @@
           ningbo: {
             name: '宁波海能库',
             fuels: {
-              diesel: { hours: decode(patterns.nb_d), note: '' },
-              gas92: { hours: decode(patterns.nb_92), note: '' },
-              gas95: { hours: decode(patterns.nb_95), note: '' }
+              diesel: { slots: decode24To48(patterns.nb_d), note: '' },
+              gas92: { slots: decode24To48(patterns.nb_92), note: '' },
+              gas95: { slots: decode24To48(patterns.nb_95), note: '' }
             }
           },
           taicang: {
             name: '太仓阳鸿库',
             fuels: {
-              diesel: { hours: decode(patterns.tc_d), note: '' },
-              gas92: { hours: decode(patterns.tc_92), note: '' },
-              gas95: { hours: decode(patterns.tc_95), note: '' }
+              diesel: { slots: decode24To48(patterns.tc_d), note: '' },
+              gas92: { slots: decode24To48(patterns.tc_92), note: '' },
+              gas95: { slots: decode24To48(patterns.tc_95), note: '' }
             }
           },
           hangzhou: {
             name: '杭州梁运库',
             fuels: {
-              diesel: { hours: decode(patterns.hz_d), note: '' },
-              gas92: { hours: decode(patterns.hz_92), note: '' },
-              gas95: { hours: decode(patterns.hz_95), note: '' }
+              diesel: { slots: decode24To48(patterns.hz_d), note: '' },
+              gas92: { slots: decode24To48(patterns.hz_92), note: '' },
+              gas95: { slots: decode24To48(patterns.hz_95), note: '' }
+            }
+          },
+          taizhou: {
+            name: '台州库',
+            fuels: {
+              diesel: { slots: decode24To48(patterns.tz_d || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' },
+              gas92: { slots: decode24To48(patterns.tz_92 || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' },
+              gas95: { slots: decode24To48(patterns.tz_95 || 'OOOOOONNNNNNNNNNNOOOOOOO'), note: '' }
             }
           }
         }
@@ -103,6 +120,12 @@
       siteTitle: '油库提货时间查询',
       publishTimeText: '15:00',
       updatedAt: `${today} 15:00:00`,
+      depotVisibility: {
+        ningbo: true,
+        taicang: true,
+        hangzhou: true,
+        taizhou: true
+      },
       notices: [
         {
           id: 'n_demo_1',
@@ -300,10 +323,38 @@
   }
 
   function setBusy(isBusy) {
-    ['btnSaveDraft', 'btnPublishNow', 'btnLoadCloud', 'btnSyncClients', 'btnPublishNotice'].forEach((id) => {
+    ['btnSaveDraft', 'btnPublishNow', 'btnLoadCloud', 'btnSyncClients', 'btnPublishNotice', 'btnSaveDepotVis'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.disabled = isBusy;
     });
+  }
+
+  function renderDepotVisibilityGrid() {
+    const grid = document.getElementById('depotVisibilityGrid');
+    if (!grid) return;
+    const vis = getDepotVisibilityMap(state.sourceData);
+    grid.innerHTML = DEPOTS.map((d) => {
+      const isOn = vis[d.id] !== false;
+      const customName =
+        (state.editingSchedule &&
+          state.editingSchedule.depots &&
+          state.editingSchedule.depots[d.id] &&
+          state.editingSchedule.depots[d.id].name) ||
+        d.name;
+      return `
+        <button
+          type="button"
+          class="depot-vis-card ${isOn ? 'is-on' : 'is-off'}"
+          data-toggle-depot-vis="${escapeHtml(d.id)}"
+        >
+          <div class="depot-vis-left">
+            <span class="depot-icon" style="width:26px;height:26px;font-size:12px;border-radius:8px;${isOn ? '' : 'background:#94a3b8;'}">${escapeHtml(d.short)}</span>
+            <span class="depot-vis-name">${escapeHtml(customName)}</span>
+          </div>
+          <span class="depot-vis-state">${isOn ? '展示中' : '已隐藏'}</span>
+        </button>
+      `;
+    }).join('');
   }
 
   // ==================== 本地 / 云端数据加载 ====================
@@ -324,6 +375,7 @@
 
     renderClientList();
     renderAdminNotices();
+    renderDepotVisibilityGrid();
   }
 
   async function loadCloudState() {
@@ -364,6 +416,7 @@
 
       renderClientList();
       renderAdminNotices();
+      renderDepotVisibilityGrid();
       await loadScheduleForDate(state.currentDate);
       showToast(`已成功解密同步云端数据（当前 ${state.clients.length} 个客户账号）`);
     } catch (err) {
@@ -373,7 +426,7 @@
     }
   }
 
-  // ==================== 24 小时交互涂色表渲染 ====================
+  // ==================== 48 档半小时交互涂色表渲染 ====================
   function normalizeScheduleObj(raw, dateStr) {
     const base = createEmptyDaySchedule(dateStr);
     if (!raw) return base;
@@ -386,7 +439,7 @@
       FUELS.forEach((f) => {
         const srcFuel = srcDepot.fuels && srcDepot.fuels[f.id];
         base.depots[d.id].fuels[f.id] = {
-          hours: normalizeHours(srcFuel),
+          slots: normalizeSlots(srcFuel),
           note: (srcFuel && srcFuel.note) || ''
         };
       });
@@ -397,31 +450,33 @@
   function renderEditor(schedule) {
     state.editingSchedule = normalizeScheduleObj(schedule, state.currentDate);
     document.getElementById('editAnnouncement').value = state.editingSchedule.announcement || '';
+    const vis = getDepotVisibilityMap(state.sourceData);
 
     const topHeaders = DEPOTS.map((d) => {
       const name = state.editingSchedule.depots[d.id].name || d.name;
-      return `<th class="th-depot" colspan="3">${escapeHtml(name)}</th>`;
+      const hidden = vis[d.id] === false;
+      return `<th class="th-depot ${hidden ? 'th-depot-hidden' : ''}" colspan="3">${escapeHtml(name)}${hidden ? '（已隐藏）' : ''}</th>`;
     }).join('');
 
     const subHeaders = DEPOTS.map((d) =>
       FUELS.map(
         (f) =>
-          `<th title="点击整列填充当前画笔" class="col-fill-header" data-depot="${d.id}" data-fuel="${f.id}" style="cursor:pointer;">${escapeHtml(f.name)}</th>`
+          `<th title="点击整列填充当前画笔（48档）" class="col-fill-header" data-depot="${d.id}" data-fuel="${f.id}" style="cursor:pointer;">${escapeHtml(f.name)}</th>`
       ).join('')
     ).join('');
 
     const rowsHtml = [];
-    for (let h = 0; h < 24; h += 1) {
+    for (let s = 0; s < SLOT_COUNT; s += 1) {
       const cells = DEPOTS.map((d) =>
         FUELS.map((f) => {
-          const stKey = state.editingSchedule.depots[d.id].fuels[f.id].hours[h] || 'off';
+          const stKey = state.editingSchedule.depots[d.id].fuels[f.id].slots[s] || 'off';
           const stMeta = HOUR_STATUS[stKey] || HOUR_STATUS.off;
-          return `<td class="matrix-cell editable ${stMeta.cellClass}" data-depot="${d.id}" data-fuel="${f.id}" data-hour="${h}">${escapeHtml(stMeta.short)}</td>`;
+          return `<td class="matrix-cell editable ${stMeta.cellClass}" data-depot="${d.id}" data-fuel="${f.id}" data-slot="${s}">${escapeHtml(stMeta.short)}</td>`;
         }).join('')
       ).join('');
       rowsHtml.push(`
         <tr>
-          <td class="col-hour">${h}:00-${h + 1}:00</td>
+          <td class="col-hour">${formatSlotRange(s, s + 1)}</td>
           ${cells}
         </tr>
       `);
@@ -429,10 +484,10 @@
 
     document.getElementById('editorContainer').innerHTML = `
       <div style="font-size: 12px; color: #64748b; margin-bottom: 8px;">
-        提示：在上方选好画笔后，<strong>点击或按住拖动</strong>单元格即可涂改状态；点击列头（柴油/92#/95#）可一键整列填充。
+        提示：每行为半小时（共 48 档），选好画笔后<strong>点击或按住拖动</strong>即可涂改；点击列头（柴油/92#/95#）可一键整列填充。
       </div>
       <div class="matrix-scroll">
-        <table class="matrix-table" id="paintMatrixTable">
+        <table class="matrix-table" id="paintMatrixTable" style="min-width: 860px;">
           <thead>
             <tr>
               <th rowspan="2" class="col-hour">${escapeHtml(state.currentDate.slice(5))}</th>
@@ -444,17 +499,18 @@
         </table>
       </div>
     `;
+    renderDepotVisibilityGrid();
   }
 
   function paintCell(td) {
     if (!td || !td.classList.contains('editable')) return;
     const depotId = td.dataset.depot;
     const fuelId = td.dataset.fuel;
-    const hour = Number(td.dataset.hour);
+    const slot = Number(td.dataset.slot);
     const brush = state.activeBrush;
     const stMeta = HOUR_STATUS[brush] || HOUR_STATUS.off;
 
-    state.editingSchedule.depots[depotId].fuels[fuelId].hours[hour] = brush;
+    state.editingSchedule.depots[depotId].fuels[fuelId].slots[slot] = brush;
     td.className = `matrix-cell editable ${stMeta.cellClass}`;
     td.textContent = stMeta.short;
   }
@@ -619,15 +675,24 @@
         state.currentDate = parsed.date;
         document.getElementById('editDate').value = parsed.date;
       }
+      // 若导入的 Excel 仅含部分油库（如旧 3 库表未含台州库），保留当前编辑表里未在 Excel 中出现的油库数据
+      const matchedSet = new Set((parsed._meta && parsed._meta.matchedDepotIds) || []);
+      if (state.editingSchedule && matchedSet.size > 0) {
+        DEPOTS.forEach((d) => {
+          if (!matchedSet.has(d.id) && state.editingSchedule.depots && state.editingSchedule.depots[d.id]) {
+            parsed.depots[d.id] = JSON.parse(JSON.stringify(state.editingSchedule.depots[d.id]));
+          }
+        });
+      }
       renderEditor(parsed);
       const schedules = (state.sourceData && state.sourceData.schedules) || {};
       const nextMode = schedules[state.currentDate] ? 'published' : 'new';
       const dateTip = parsed.date ? `已同步 A1 日期 ${parsed.date}` : '未在 A1 检测到日期，请核对上方所选日期';
       updateDateSelectionUI(
         nextMode,
-        `已导入《${file.name}》（${dateTip}，解析 ${parsed._meta.parsedHourRows} 小时 × ${parsed._meta.columnsMatched} 列）。核对无误后请点下方按钮保存或发布。`
+        `已导入《${file.name}》（${dateTip}，解析 ${parsed._meta.parsedHourRows} 行时段 × ${parsed._meta.columnsMatched} 列，已转为 48 档半小时精度）。核对无误后请点下方按钮保存或发布。`
       );
-      showToast(`导入成功！已解析 ${parsed._meta.parsedHourRows} 小时排班`);
+      showToast(`导入成功！已解析 ${parsed._meta.parsedHourRows} 行时段`);
     } catch (err) {
       alert(`解析 Excel 失败：${err.message}`);
     }
@@ -1000,14 +1065,14 @@
         const fId = colHead.dataset.fuel;
         const brush = state.activeBrush;
         const stMeta = HOUR_STATUS[brush] || HOUR_STATUS.off;
-        state.editingSchedule.depots[dId].fuels[fId].hours = new Array(24).fill(brush);
+        state.editingSchedule.depots[dId].fuels[fId].slots = new Array(SLOT_COUNT).fill(brush);
         editorContainer
           .querySelectorAll(`.matrix-cell[data-depot="${dId}"][data-fuel="${fId}"]`)
           .forEach((td) => {
             td.className = `matrix-cell editable ${stMeta.cellClass}`;
             td.textContent = stMeta.short;
           });
-        showToast(`已将该列全部设为「${stMeta.label}」`);
+        showToast(`已将该列 48 档全部设为「${stMeta.label}」`);
       }
     });
     editorContainer.addEventListener('mouseover', (e) => {
@@ -1041,6 +1106,29 @@
       showToast('已清除本机 Token');
     });
     document.getElementById('btnLoadCloud').addEventListener('click', loadCloudState);
+
+    // 油库展示开关切换与保存
+    document.getElementById('depotVisibilityGrid').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-toggle-depot-vis]');
+      if (!btn) return;
+      const dId = btn.dataset.toggleDepotVis;
+      const currentVis = getDepotVisibilityMap(state.sourceData);
+      currentVis[dId] = !currentVis[dId];
+      state.sourceData.depotVisibility = currentVis;
+      renderDepotVisibilityGrid();
+      if (state.editingSchedule) {
+        renderEditor(state.editingSchedule);
+      }
+      const depotObj = DEPOTS.find((d) => d.id === dId);
+      showToast(
+        `${(depotObj && depotObj.name) || dId} 已切换为「${currentVis[dId] ? '展示中' : '已隐藏'}」，点「保存展示设置并立即生效」同步线上`
+      );
+    });
+
+    document.getElementById('btnSaveDepotVis').addEventListener('click', async () => {
+      state.sourceData.depotVisibility = getDepotVisibilityMap(state.sourceData);
+      await publishBundleAndVault({ commitReason: 'update depot visibility' });
+    });
 
     // 日期与模板
     document.getElementById('editDate').addEventListener('change', (e) => {
@@ -1078,7 +1166,7 @@
       const blank = createEmptyDaySchedule(state.currentDate);
       DEPOTS.forEach((d) => {
         FUELS.forEach((f) => {
-          blank.depots[d.id].fuels[f.id].hours = new Array(24).fill('off');
+          blank.depots[d.id].fuels[f.id].slots = new Array(SLOT_COUNT).fill('off');
         });
       });
       renderEditor(blank);
@@ -1090,7 +1178,8 @@
     document.getElementById('btnPublishNow').addEventListener('click', handlePublishNow);
     document.getElementById('btnCopyWechatText').addEventListener('click', async () => {
       const schedule = collectScheduleFromForm();
-      const text = buildShareText(schedule, state.currentDate, '油库24小时提货排班');
+      const vis = getDepotVisibilityMap(state.sourceData);
+      const text = buildShareText(schedule, state.currentDate, '油库提货排班通知', vis);
       const box = document.getElementById('wechatCopyBox');
       box.textContent = text;
       box.style.display = 'block';

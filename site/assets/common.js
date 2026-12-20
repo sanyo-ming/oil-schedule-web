@@ -1,11 +1,14 @@
 /**
- * 油库 24 小时提货排班查询系统 - 公共配置、时段聚合与东八区时间工具
+ * 油库 24 小时（每半小时一档，共 48 档）提货排班查询系统 - 公共配置、时段聚合与东八区时间工具
  */
 window.OilCommon = (function () {
+  const SLOT_COUNT = 48;
+
   const DEPOTS = [
     { id: 'ningbo', name: '宁波海能库', short: '甬' },
     { id: 'taicang', name: '太仓阳鸿库', short: '太' },
-    { id: 'hangzhou', name: '杭州梁运库', short: '杭' }
+    { id: 'hangzhou', name: '杭州梁运库', short: '杭' },
+    { id: 'taizhou', name: '台州库', short: '台' }
   ];
 
   const FUELS = [
@@ -55,8 +58,8 @@ window.OilCommon = (function () {
   };
 
   const STATUS_ORDER = ['normal', 'warning', 'stopped', 'off'];
-
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
   const LOCAL_BUNDLE_KEY = 'oil_schedule_local_enc_bundle_v3';
   const LOCAL_SOURCE_KEY = 'oil_schedule_local_source_v3';
   const LOCAL_CLIENTS_KEY = 'oil_schedule_local_clients_v3';
@@ -76,6 +79,7 @@ window.OilCommon = (function () {
     const hh = String(d.getHours()).padStart(2, '0');
     const mm = String(d.getMinutes()).padStart(2, '0');
     const ss = String(d.getSeconds()).padStart(2, '0');
+    const slot = d.getHours() * 2 + (d.getMinutes() >= 30 ? 1 : 0);
     return {
       dateObj: d,
       dateStr: `${y}-${m}-${day}`,
@@ -85,7 +89,8 @@ window.OilCommon = (function () {
       fullStr: `${y}-${m}-${day} ${hh}:${mm}:${ss}`,
       hour: d.getHours(),
       minute: d.getMinutes(),
-      second: d.getSeconds()
+      second: d.getSeconds(),
+      slot
     };
   }
 
@@ -97,60 +102,99 @@ window.OilCommon = (function () {
     return `${parts[1]}月${parts[2]}日 ${WEEKDAYS[d.getUTCDay()]}`;
   }
 
+  function formatSlotStart(slotIdx) {
+    const h = Math.floor(slotIdx / 2);
+    const m = (slotIdx % 2) * 30;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  function formatSlotRange(startSlot, endSlot) {
+    return `${formatSlotStart(startSlot)}-${formatSlotStart(endSlot)}`;
+  }
+
   function formatHourRange(start, end) {
     return `${String(start).padStart(2, '0')}:00-${String(end).padStart(2, '0')}:00`;
   }
 
+  function formatDurationFromSlots(slotCount) {
+    const halfHours = Number(slotCount) || 0;
+    if (halfHours % 2 === 0) return `${halfHours / 2}h`;
+    return `${(halfHours / 2).toFixed(1)}h`;
+  }
+
+  function getDepotVisibilityMap(dataObj) {
+    const raw = (dataObj && dataObj.depotVisibility) || {};
+    const result = {};
+    DEPOTS.forEach((d) => {
+      result[d.id] = raw[d.id] !== false;
+    });
+    return result;
+  }
+
+  function getVisibleDepots(dataObj) {
+    const vis = getDepotVisibilityMap(dataObj);
+    return DEPOTS.filter((d) => vis[d.id] !== false);
+  }
+
   /**
-   * 规范化某油品的 24 小时状态数组（同时兼容旧数据结构）
+   * 规范化某油品的 48 个半小时状态数组（自动向后兼容旧版 24 小时数组）
    */
-  function normalizeHours(fuelObj) {
-    if (fuelObj && Array.isArray(fuelObj.hours) && fuelObj.hours.length === 24) {
-      return fuelObj.hours.map((s) => (HOUR_STATUS[s] ? s : 'off'));
+  function normalizeSlots(fuelObj) {
+    const raw = fuelObj && (Array.isArray(fuelObj.slots) ? fuelObj.slots : fuelObj.hours);
+    if (Array.isArray(raw)) {
+      if (raw.length === SLOT_COUNT) {
+        return raw.map((s) => (HOUR_STATUS[s] ? s : 'off'));
+      }
+      if (raw.length === 24) {
+        const expanded = [];
+        for (let h = 0; h < 24; h += 1) {
+          const st = HOUR_STATUS[raw[h]] ? raw[h] : 'off';
+          expanded.push(st, st);
+        }
+        return expanded;
+      }
     }
-    // 兼容旧版简单状态结构
     const fallbackStatus =
       fuelObj && fuelObj.status === 'paused'
         ? 'stopped'
         : fuelObj && fuelObj.status === 'limited'
           ? 'warning'
           : 'normal';
-    const arr = new Array(24).fill('off');
-    for (let h = 6; h < 18; h += 1) arr[h] = fallbackStatus;
+    const arr = new Array(SLOT_COUNT).fill('off');
+    for (let s = 12; s < 36; s += 1) arr[s] = fallbackStatus;
     return arr;
   }
 
   /**
-   * 把 24 小时数组按状态聚合为连续时段，例如：
-   * { normal: ['05:00-06:00', '10:00-24:00'], warning: ['06:00-10:00'], stopped: [], off: ['00:00-05:00'] }
+   * 把 48 个半小时状态按连续时段聚合，例如：
+   * { normal: ['05:00-06:30', '10:00-24:00'], warning: ['06:30-10:00'], ... }
    */
-  function summarizeHoursByStatus(hours) {
-    const arr = normalizeHours({ hours });
+  function summarizeSlotsByStatus(slots) {
+    const arr = normalizeSlots({ slots });
     const ranges = { normal: [], warning: [], stopped: [], off: [] };
 
     let curStatus = arr[0];
     let segStart = 0;
-    for (let h = 1; h <= 24; h += 1) {
-      const nextStatus = h < 24 ? arr[h] : null;
+    for (let i = 1; i <= SLOT_COUNT; i += 1) {
+      const nextStatus = i < SLOT_COUNT ? arr[i] : null;
       if (nextStatus !== curStatus) {
-        ranges[curStatus].push(formatHourRange(segStart, h));
+        ranges[curStatus].push(formatSlotRange(segStart, i));
         curStatus = nextStatus;
-        segStart = h;
+        segStart = i;
       }
     }
 
-    // 合并所有“可发货时段”（正常发货 + 可发库存预警）
     const dispatchable = [];
     let inDisp = false;
     let dispStart = 0;
-    for (let h = 0; h <= 24; h += 1) {
-      const ok = h < 24 && (arr[h] === 'normal' || arr[h] === 'warning');
+    for (let i = 0; i <= SLOT_COUNT; i += 1) {
+      const ok = i < SLOT_COUNT && (arr[i] === 'normal' || arr[i] === 'warning');
       if (ok && !inDisp) {
         inDisp = true;
-        dispStart = h;
+        dispStart = i;
       } else if (!ok && inDisp) {
         inDisp = false;
-        dispatchable.push(formatHourRange(dispStart, h));
+        dispatchable.push(formatSlotRange(dispStart, i));
       }
     }
 
@@ -165,16 +209,17 @@ window.OilCommon = (function () {
     };
   }
 
-  function createDefaultHours(depotId) {
-    const arr = new Array(24).fill('off');
+  function createDefaultSlots(depotId) {
+    const arr = new Array(SLOT_COUNT).fill('off');
     if (depotId === 'taicang') {
-      return new Array(24).fill('normal');
+      return new Array(SLOT_COUNT).fill('normal');
     }
     if (depotId === 'ningbo') {
-      for (let h = 5; h < 24; h += 1) arr[h] = 'normal';
+      for (let s = 10; s < SLOT_COUNT; s += 1) arr[s] = 'normal';
       return arr;
     }
-    for (let h = 6; h < 17; h += 1) arr[h] = 'normal';
+    // 杭州库、台州库默认 06:00-17:00
+    for (let s = 12; s < 34; s += 1) arr[s] = 'normal';
     return arr;
   }
 
@@ -187,7 +232,7 @@ window.OilCommon = (function () {
       };
       FUELS.forEach((fuel) => {
         depots[depot.id].fuels[fuel.id] = {
-          hours: createDefaultHours(depot.id),
+          slots: createDefaultSlots(depot.id),
           note: ''
         };
       });
@@ -201,21 +246,23 @@ window.OilCommon = (function () {
     };
   }
 
-  function buildShareText(dayData, dateStr, titlePrefix) {
+  function buildShareText(dayData, dateStr, titlePrefix, visibilityMap) {
     if (!dayData) return '';
+    const vis = visibilityMap || {};
+    const depotsToShow = DEPOTS.filter((d) => vis[d.id] !== false);
     const lines = [
-      `【${titlePrefix || '油库24小时提货排班'} · ${formatDateCn(dateStr)}】`
+      `【${titlePrefix || '油库提货排班通知'} · ${formatDateCn(dateStr)}】`
     ];
     if (dayData.announcement) {
       lines.push(`调度提示：${dayData.announcement}`);
     }
-    DEPOTS.forEach((depot) => {
+    depotsToShow.forEach((depot) => {
       const dInfo = (dayData.depots && dayData.depots[depot.id]) || { name: depot.name, fuels: {} };
       lines.push(`\n■ ${dInfo.name || depot.name}`);
       FUELS.forEach((fuel) => {
         const fObj = (dInfo.fuels && dInfo.fuels[fuel.id]) || {};
-        const hours = normalizeHours(fObj);
-        const sum = summarizeHoursByStatus(hours);
+        const slots = normalizeSlots(fObj);
+        const sum = summarizeSlotsByStatus(slots);
         const segs = [];
         if (sum.ranges.normal.length) segs.push(`正常 ${sum.ranges.normal.join('、')}`);
         if (sum.ranges.warning.length) segs.push(`库存预警 ${sum.ranges.warning.join('、')}`);
@@ -225,7 +272,7 @@ window.OilCommon = (function () {
         lines.push(`  · ${fuel.name}：${segs.join('；')}${noteSuffix}`);
       });
     });
-    lines.push('\n请凭专属账号登录查询页核对逐小时最新发货状态。');
+    lines.push('\n请凭专属账号登录查询页核对每半小时最新发货状态。');
     return lines.join('\n');
   }
 
@@ -285,6 +332,7 @@ window.OilCommon = (function () {
   }
 
   return {
+    SLOT_COUNT,
     DEPOTS,
     FUELS,
     HOUR_STATUS,
@@ -298,9 +346,16 @@ window.OilCommon = (function () {
     ADMIN_BRIDGE_KEY,
     getBeijingNow,
     formatDateCn,
+    formatSlotStart,
+    formatSlotRange,
     formatHourRange,
-    normalizeHours,
-    summarizeHoursByStatus,
+    formatDurationFromSlots,
+    getDepotVisibilityMap,
+    getVisibleDepots,
+    normalizeSlots,
+    normalizeHours: normalizeSlots,
+    summarizeSlotsByStatus,
+    summarizeHoursByStatus: summarizeSlotsByStatus,
     createEmptyDaySchedule,
     buildShareText,
     showToast,
