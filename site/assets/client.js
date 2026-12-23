@@ -725,6 +725,17 @@
       }
 
       showDashboardView();
+
+      // 非阻塞上报本次访问会话（同 IP 10 分钟内自动去重）
+      if (window.OilAnalytics && window.OilAnalytics.recordPageVisit) {
+        window.OilAnalytics.recordPageVisit({
+          analyticsEndpoint: (state.bundle && state.bundle.analyticsEndpoint) || '',
+          clientName: state.clientName,
+          role: state.role,
+          page: 'index'
+        });
+      }
+
       if (!isAuto) {
         showToast(
           state.role === 'admin'
@@ -883,6 +894,16 @@
       }
       document.getElementById('localPreviewBanner').style.display =
         state.bundle && state.bundle._isLocalPreview ? 'block' : 'none';
+
+      // 页面打开即记录访问（10分钟内若完成登录会自动补充客户名，不会重复计数）
+      if (window.OilAnalytics && window.OilAnalytics.recordPageVisit) {
+        window.OilAnalytics.recordPageVisit({
+          analyticsEndpoint: (state.bundle && state.bundle.analyticsEndpoint) || '',
+          clientName: '',
+          role: 'guest',
+          page: 'index'
+        });
+      }
     } catch (err) {
       showLoginError(err.message);
       return;

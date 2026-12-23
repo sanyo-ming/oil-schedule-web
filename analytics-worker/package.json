@@ -1,0 +1,5 @@
+{
+  "name": "oil-schedule-analytics-worker",
+  "private": true,
+  "type": "module"
+}

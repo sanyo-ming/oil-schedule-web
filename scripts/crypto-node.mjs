@@ -111,7 +111,9 @@ export async function encryptPublishedBundle(publishedData, accounts, adminSecre
         repo: String(adminSecrets.repo || '').trim(),
         branch: String(adminSecrets.branch || 'main').trim() || 'main',
         token: String(adminSecrets.token || '').trim(),
-        masterKey: String(adminSecrets.masterKey || '').trim()
+        masterKey: String(adminSecrets.masterKey || '').trim(),
+        analyticsUrl: String(adminSecrets.analyticsUrl || '').trim(),
+        analyticsKey: String(adminSecrets.analyticsKey || '').trim()
       };
     }
 
@@ -130,6 +132,7 @@ export async function encryptPublishedBundle(publishedData, accounts, adminSecre
     siteTitle: publishedData.siteTitle || '油库提货时间查询',
     publishTimeText: publishedData.publishTimeText || '15:00',
     updatedAt: publishedData.updatedAt || '',
+    analyticsEndpoint: String((adminSecrets && adminSecrets.analyticsUrl) || '').trim(),
     pepper,
     iter: PBKDF2_ITERATIONS,
     activeCount: keys.length,

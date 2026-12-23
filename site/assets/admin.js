@@ -30,6 +30,7 @@
 
   const { parseExcelArrayBuffer } = window.OilXlsxReader;
   const { parseNoticeDocument } = window.OilDocReader;
+  const { fetchAnalyticsStats, buildDemoPreviewStats } = window.OilAnalytics;
 
   const CONN_STORAGE_KEY = 'oil_schedule_gh_conn_v3';
 
@@ -183,7 +184,11 @@
     activeBrush: 'normal',
     isPainting: false,
     editingNoticeId: '',
-    noticeSourceFile: ''
+    noticeSourceFile: '',
+    analyticsData: null,
+    analyticsDemoMode: false,
+    analyticsSelectedDate: '', // '' = 全部日期，否则为 'YYYY-MM-DD'
+    analyticsSearch: ''
   };
 
   // ==================== UTF-8 Base64 工具 ====================
@@ -212,7 +217,9 @@
       repo: document.getElementById('ghRepo').value.trim(),
       branch: document.getElementById('ghBranch').value.trim() || 'main',
       token: document.getElementById('ghToken').value.trim(),
-      masterKey: document.getElementById('masterKey').value.trim()
+      masterKey: document.getElementById('masterKey').value.trim(),
+      analyticsUrl: (document.getElementById('analyticsUrl') && document.getElementById('analyticsUrl').value.trim()) || '',
+      analyticsKey: (document.getElementById('analyticsKey') && document.getElementById('analyticsKey').value.trim()) || ''
     };
   }
 
@@ -235,6 +242,8 @@
           if (s.branch) document.getElementById('ghBranch').value = s.branch;
           if (s.token) document.getElementById('ghToken').value = s.token;
           if (s.masterKey) document.getElementById('masterKey').value = s.masterKey;
+          if (s.analyticsUrl && document.getElementById('analyticsUrl')) document.getElementById('analyticsUrl').value = s.analyticsUrl;
+          if (s.analyticsKey && document.getElementById('analyticsKey')) document.getElementById('analyticsKey').value = s.analyticsKey;
           fromBridge = Boolean(s.repo && s.token);
         }
       }
@@ -252,6 +261,12 @@
           if (c.branch) document.getElementById('ghBranch').value = c.branch;
           if (c.token && !document.getElementById('ghToken').value) document.getElementById('ghToken').value = c.token;
           if (c.masterKey) document.getElementById('masterKey').value = c.masterKey;
+          if (c.analyticsUrl && document.getElementById('analyticsUrl') && !document.getElementById('analyticsUrl').value) {
+            document.getElementById('analyticsUrl').value = c.analyticsUrl;
+          }
+          if (c.analyticsKey && document.getElementById('analyticsKey') && !document.getElementById('analyticsKey').value) {
+            document.getElementById('analyticsKey').value = c.analyticsKey;
+          }
         }
       } catch (e) {
         // ignore
@@ -412,6 +427,15 @@
             ? parsedClients.clients
             : [];
         state.clients = list.map((c) => Object.assign({ role: 'customer' }, c));
+        if (parsedClients.adminGateway) {
+          const gw = parsedClients.adminGateway;
+          if (gw.analyticsUrl && document.getElementById('analyticsUrl') && !document.getElementById('analyticsUrl').value) {
+            document.getElementById('analyticsUrl').value = gw.analyticsUrl;
+          }
+          if (gw.analyticsKey && document.getElementById('analyticsKey') && !document.getElementById('analyticsKey').value) {
+            document.getElementById('analyticsKey').value = gw.analyticsKey;
+          }
+        }
       } else {
         state.clients = JSON.parse(JSON.stringify(DEFAULT_DEMO_CLIENTS));
       }
@@ -897,7 +921,9 @@
       repo: conn.repo,
       branch: conn.branch,
       token: conn.token,
-      masterKey: conn.masterKey
+      masterKey: conn.masterKey,
+      analyticsUrl: conn.analyticsUrl,
+      analyticsKey: conn.analyticsKey
     };
 
     const encBundle = await encryptPublishedBundle(state.sourceData, state.clients, adminSecrets);
@@ -924,7 +950,9 @@
           adminGateway: {
             repo: conn.repo,
             branch: conn.branch,
-            token: conn.token
+            token: conn.token,
+            analyticsUrl: conn.analyticsUrl,
+            analyticsKey: conn.analyticsKey
           },
           accounts: state.clients,
           clients: state.clients
@@ -1006,8 +1034,203 @@
     }
   }
 
+    // ==================== 访问量热力图看板 ====================
+  function getHeatmapLevel(count, maxCount) {
+    if (!count || count <= 0) return 0;
+    const peak = Math.max(maxCount || 0, 8);
+    const ratio = count / peak;
+    if (ratio <= 0.25) return 1;
+    if (ratio <= 0.5) return 2;
+    if (ratio <= 0.75) return 3;
+    return 4;
+  }
+
+  function renderVisitLogsTable() {
+    const tbody = document.getElementById('visitLogTbody');
+    const filterLabel = document.getElementById('logFilterLabel');
+    if (!tbody || !state.analyticsData) return;
+
+    const allLogs = Array.isArray(state.analyticsData.logs) ? state.analyticsData.logs : [];
+    const selDate = state.analyticsSelectedDate;
+    const kw = (state.analyticsSearch || '').trim().toLowerCase();
+
+    const filtered = allLogs.filter((item) => {
+      if (selDate && item.date !== selDate) return false;
+      if (kw) {
+        const hay = `${item.ip || ''} ${item.clientName || ''} ${item.location || ''} ${item.time || ''}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+
+    if (filterLabel) {
+      filterLabel.textContent = selDate
+        ? `当前筛选：${selDate}（共 ${filtered.length} 条）`
+        : `全部近期记录（共 ${filtered.length} 条）`;
+    }
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:24px;">该筛选条件下暂无访问记录</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .slice(0, 200)
+      .map((item) => {
+        const roleLabel =
+          item.role === 'admin' ? '管理员' : item.role === 'customer' ? '授权客户' : '访客(未登录)';
+        const roleBadge =
+          item.role === 'admin' ? 'badge-warning' : item.role === 'customer' ? 'badge-normal' : 'badge-off';
+        return `
+          <tr>
+            <td style="white-space:nowrap; font-variant-numeric:tabular-nums;">${escapeHtml(item.time || '--')}</td>
+            <td><span class="visit-ip-code">${escapeHtml(item.ip || '未知')}</span></td>
+            <td>${escapeHtml(item.clientName || '未登录访客')}</td>
+            <td><span class="status-badge ${roleBadge}">${escapeHtml(roleLabel)}</span></td>
+            <td style="color:#64748b;">${escapeHtml(item.location || '--')}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  function renderAnalyticsDashboard() {
+    const data = state.analyticsData;
+    if (!data) return;
+
+    const todayStr = data.todayDate || getBeijingNow(0).dateStr;
+    const dailyCounts = data.dailyCounts || {};
+    const logs = Array.isArray(data.logs) ? data.logs : [];
+
+    // 1. 更新模式徽章与提示条
+    const modeBadge = document.getElementById('analyticsModeBadge');
+    const cloudTip = document.getElementById('analyticsCloudTip');
+    const demoBtn = document.getElementById('btnToggleAnalyticsDemo');
+
+    if (state.analyticsDemoMode) {
+      modeBadge.textContent = '示例预览数据';
+      modeBadge.className = 'status-badge badge-warning';
+      cloudTip.style.display = 'none';
+      demoBtn.textContent = '切回真实统计';
+    } else if (data.mode === 'cloud') {
+      modeBadge.textContent = '全网云端实时统计';
+      modeBadge.className = 'status-badge badge-normal';
+      cloudTip.style.display = 'none';
+      demoBtn.textContent = '预览热力图示例';
+    } else {
+      modeBadge.textContent = '本机统计模式';
+      modeBadge.className = 'status-badge badge-limited';
+      cloudTip.style.display = 'block';
+      demoBtn.textContent = '预览热力图示例';
+    }
+
+    // 2. 计算顶部 KPI（今日访问量、今日独立 IP、近 7 天、近 30 天）
+    const todayVisits = Number(dailyCounts[todayStr]) || 0;
+    const todayIps = new Set(logs.filter((l) => l.date === todayStr).map((l) => l.ip)).size;
+
+    let weekVisits = 0;
+    let monthVisits = 0;
+    for (let i = 0; i < 30; i += 1) {
+      const ds = getBeijingNow(-i).dateStr;
+      const c = Number(dailyCounts[ds]) || 0;
+      if (i < 7) weekVisits += c;
+      monthVisits += c;
+    }
+
+    document.getElementById('kpiTodayDate').textContent = todayStr;
+    document.getElementById('kpiTodayVisits').textContent = String(todayVisits);
+    document.getElementById('kpiTodayUniqueIp').textContent = String(todayIps);
+    document.getElementById('kpiWeekVisits').textContent = String(weekVisits);
+    document.getElementById('kpiMonthVisits').textContent = String(monthVisits);
+
+    // 3. 构造最近 26 周（约 182 天，按周日~周六对齐列）的日历热力图
+    const todayParts = todayStr.split('-').map(Number);
+    const endUtc = new Date(Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]));
+    const totalWeeks = 26;
+    const endDow = endUtc.getUTCDay(); // 0=周日 .. 6=周六
+    const startUtc = new Date(endUtc.getTime() - ((totalWeeks - 1) * 7 + endDow) * 86400000);
+
+    const daysList = [];
+    let maxInRange = 0;
+    const cursor = new Date(startUtc.getTime());
+    const pad = (n) => String(n).padStart(2, '0');
+    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+    for (let idx = 0; idx < totalWeeks * 7; idx += 1) {
+      const ds = `${cursor.getUTCFullYear()}-${pad(cursor.getUTCMonth() + 1)}-${pad(cursor.getUTCDate())}`;
+      const isFuture = cursor.getTime() > endUtc.getTime();
+      const cnt = isFuture ? 0 : Number(dailyCounts[ds]) || 0;
+      if (!isFuture && cnt > maxInRange) maxInRange = cnt;
+      daysList.push({
+        dateStr: ds,
+        month: cursor.getUTCMonth() + 1,
+        dayOfMonth: cursor.getUTCDate(),
+        weekday: weekdays[cursor.getUTCDay()],
+        isFuture,
+        count: cnt
+      });
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+
+    // 渲染顶部月份标签（每列对应 1 周）
+    const monthLabels = [];
+    let prevMonth = -1;
+    for (let w = 0; w < totalWeeks; w += 1) {
+      const firstDayOfWeek = daysList[w * 7];
+      const showLabel = firstDayOfWeek && firstDayOfWeek.month !== prevMonth;
+      if (firstDayOfWeek) prevMonth = firstDayOfWeek.month;
+      monthLabels.push(
+        `<div class="heatmap-month-col">${showLabel ? `${firstDayOfWeek.month}月` : ''}</div>`
+      );
+    }
+    document.getElementById('heatmapMonths').innerHTML = monthLabels.join('');
+
+    // 渲染 26×7 小格子
+    document.getElementById('heatmapGrid').innerHTML = daysList
+      .map((cell) => {
+        if (cell.isFuture) {
+          return `<div class="hm-cell hm-empty"></div>`;
+        }
+        const lv = getHeatmapLevel(cell.count, maxInRange);
+        const isToday = cell.dateStr === todayStr;
+        const isSelected = cell.dateStr === state.analyticsSelectedDate;
+        return `<div class="hm-cell hm-lv${lv} ${isToday ? 'hm-today' : ''} ${isSelected ? 'hm-selected' : ''}" data-hm-date="${cell.dateStr}" data-hm-weekday="${cell.weekday}" data-hm-count="${cell.count}"></div>`;
+      })
+      .join('');
+
+    // 4. 渲染详细 IP/时间表
+    renderVisitLogsTable();
+  }
+
+  async function loadAnalytics(showSuccessToast) {
+    if (state.analyticsDemoMode) {
+      state.analyticsData = buildDemoPreviewStats();
+      renderAnalyticsDashboard();
+      return;
+    }
+    const conn = getConn();
+    try {
+      state.analyticsData = await fetchAnalyticsStats({
+        analyticsUrl: conn.analyticsUrl,
+        analyticsKey: conn.analyticsKey
+      });
+      renderAnalyticsDashboard();
+      if (showSuccessToast) {
+        showToast(
+          state.analyticsData.mode === 'cloud'
+            ? '已刷新全网云端访问量统计'
+            : '已刷新本机访问量统计'
+        );
+      }
+    } catch (err) {
+      showToast(`拉取云端统计失败：${err.message}`);
+      state.analyticsData = await fetchAnalyticsStats({});
+      renderAnalyticsDashboard();
+    }
+  }
+
   function bindEvents() {
-    // Tab 切换
+    // Tab 切换（排班与通知 / 访问量看板 / 账号权限）
     document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const tab = btn.dataset.tab;
@@ -1015,8 +1238,69 @@
           el.classList.toggle('active', el === btn);
         });
         document.getElementById('panelSchedule').style.display = tab === 'schedule' ? 'block' : 'none';
+        document.getElementById('panelAnalytics').style.display = tab === 'analytics' ? 'block' : 'none';
         document.getElementById('panelClients').style.display = tab === 'clients' ? 'block' : 'none';
+        if (tab === 'analytics') {
+          loadAnalytics(false);
+        }
       });
+    });
+
+    // 访问量热力图：鼠标悬停显示具体日期与访问量 + 点击筛选当日 IP 明细
+    const heatmapGrid = document.getElementById('heatmapGrid');
+    const hmTooltip = document.getElementById('heatmapTooltip');
+    const showHmTip = (cell) => {
+      if (!cell || !cell.dataset.hmDate || !hmTooltip) return;
+      const d = cell.dataset.hmDate;
+      const w = cell.dataset.hmWeekday || '';
+      const c = Number(cell.dataset.hmCount || 0);
+      const rect = cell.getBoundingClientRect();
+      hmTooltip.innerHTML = `<strong>${escapeHtml(d)}（${escapeHtml(w)}）</strong><br/>访问量：<strong>${c}</strong> 次（10分钟会话）`;
+      hmTooltip.style.left = `${rect.left + rect.width / 2}px`;
+      hmTooltip.style.top = `${rect.top}px`;
+      hmTooltip.classList.add('visible');
+    };
+    const hideHmTip = () => {
+      if (hmTooltip) hmTooltip.classList.remove('visible');
+    };
+
+    heatmapGrid.addEventListener('mouseover', (e) => {
+      const cell = e.target.closest('.hm-cell[data-hm-date]');
+      if (cell) showHmTip(cell);
+      else hideHmTip();
+    });
+    heatmapGrid.addEventListener('mouseleave', hideHmTip);
+    heatmapGrid.addEventListener('click', (e) => {
+      const cell = e.target.closest('.hm-cell[data-hm-date]');
+      if (!cell) return;
+      const clickedDate = cell.dataset.hmDate;
+      state.analyticsSelectedDate = state.analyticsSelectedDate === clickedDate ? '' : clickedDate;
+      renderAnalyticsDashboard();
+      showHmTip(cell);
+    });
+
+    document.getElementById('btnRefreshAnalytics').addEventListener('click', () => {
+      loadAnalytics(true);
+    });
+    document.getElementById('btnToggleAnalyticsDemo').addEventListener('click', () => {
+      state.analyticsDemoMode = !state.analyticsDemoMode;
+      state.analyticsSelectedDate = '';
+      loadAnalytics(false);
+      showToast(state.analyticsDemoMode ? '已切换为热力图演示预览' : '已切回真实访问统计');
+    });
+    document.getElementById('logSearchInput').addEventListener('input', (e) => {
+      state.analyticsSearch = e.target.value || '';
+      renderVisitLogsTable();
+    });
+    document.getElementById('btnLogFilterToday').addEventListener('click', () => {
+      state.analyticsSelectedDate = (state.analyticsData && state.analyticsData.todayDate) || getBeijingNow(0).dateStr;
+      renderAnalyticsDashboard();
+    });
+    document.getElementById('btnLogFilterAll').addEventListener('click', () => {
+      state.analyticsSelectedDate = '';
+      state.analyticsSearch = '';
+      document.getElementById('logSearchInput').value = '';
+      renderAnalyticsDashboard();
     });
 
     // Excel 拖拽与点击上传

@@ -63,6 +63,8 @@ async function main() {
     repo: adminGateway.repo || '',
     branch: adminGateway.branch || 'main',
     token: adminGateway.token || '',
+    analyticsUrl: adminGateway.analyticsUrl || '',
+    analyticsKey: adminGateway.analyticsKey || '',
     masterKey
   };
 

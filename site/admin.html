@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>管理员排班与客户权限台 · 油库提货时间</title>
-  <link rel="stylesheet" href="./assets/style.css?v=20261221-1" />
+  <link rel="stylesheet" href="./assets/style.css?v=20261223-1" />
 </head>
 <body>
   <div class="page-shell">
@@ -36,10 +36,13 @@
       <!-- 顶部主 Tab 切换 -->
       <nav class="admin-tabs">
         <button class="admin-tab-btn active" id="tabBtnSchedule" type="button" data-tab="schedule">
-          排班与通知发布
+          排班与通知
+        </button>
+        <button class="admin-tab-btn" id="tabBtnAnalytics" type="button" data-tab="analytics">
+          访问量看板
         </button>
         <button class="admin-tab-btn" id="tabBtnClients" type="button" data-tab="clients">
-          账号与权限管理（<span id="activeClientCountBadge">0</span>人）
+          账号权限（<span id="activeClientCountBadge">0</span>）
         </button>
       </nav>
 
@@ -76,6 +79,14 @@
             <div class="field">
               <label for="masterKey">系统主加密密钥（需与 GitHub Secret 一致）</label>
               <input id="masterKey" type="password" value="admin2026" placeholder="请设置高强度主密钥" />
+            </div>
+            <div class="field">
+              <label for="analyticsUrl">访问统计接口地址（选填，免费 Cloudflare Worker URL）</label>
+              <input id="analyticsUrl" type="text" placeholder="例如：https://oil-analytics.xxx.workers.dev" />
+            </div>
+            <div class="field">
+              <label for="analyticsKey">访问统计管理密钥（选填，与 Worker ADMIN_STATS_KEY 一致）</label>
+              <input id="analyticsKey" type="password" placeholder="仅管理员可见，用于读取全网 IP 明细" />
             </div>
           </div>
 
@@ -253,7 +264,117 @@
         </section>
       </div>
 
-      <!-- ==================== Tab 2：统一账号与权限管理（管理员 + 只读客户） ==================== -->
+      <!-- ==================== Tab 2：用户访问量热力图看板 ==================== -->
+      <div id="panelAnalytics" style="display: none;">
+        <section class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+            <div>
+              <strong style="font-size: 16px;">用户访问量统计看板</strong>
+              <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
+                会话规则：同一 IP 在 <strong>10 分钟内</strong>多次访问只计 1 次，跨越 10 分钟后再次访问计为新一次。
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span class="status-badge badge-limited" id="analyticsModeBadge">本机统计模式</span>
+              <button class="btn btn-secondary" id="btnRefreshAnalytics" type="button" style="padding: 6px 12px; font-size: 12.5px;">刷新统计</button>
+              <button class="btn btn-ghost" id="btnToggleAnalyticsDemo" type="button" style="padding: 6px 12px; font-size: 12.5px;">预览热力图示例</button>
+            </div>
+          </div>
+
+          <div class="mode-banner" id="analyticsCloudTip" style="display: none;">
+            当前未绑定免费云端统计接口（Cloudflare Worker），因此仅展示<strong>本机浏览器的真实访问记录</strong>；按仓库中 <code>analytics-worker/README.md</code> 2 分钟免费配置后，即可自动汇总所有客户手机与电脑的真实 IP 和访问时间。
+          </div>
+
+          <!-- 日历上方：今日访问量与核心 KPI -->
+          <div class="analytics-kpi-grid">
+            <div class="analytics-kpi-card highlight">
+              <div class="analytics-kpi-label">今日访问量（<span id="kpiTodayDate">--</span>）</div>
+              <div class="analytics-kpi-num" id="kpiTodayVisits">0</div>
+              <div class="analytics-kpi-sub">10 分钟同 IP 去重会话</div>
+            </div>
+            <div class="analytics-kpi-card">
+              <div class="analytics-kpi-label">今日独立 IP 数</div>
+              <div class="analytics-kpi-num" id="kpiTodayUniqueIp">0</div>
+              <div class="analytics-kpi-sub">今日不同来源 IP</div>
+            </div>
+            <div class="analytics-kpi-card">
+              <div class="analytics-kpi-label">近 7 天总访问量</div>
+              <div class="analytics-kpi-num" id="kpiWeekVisits">0</div>
+              <div class="analytics-kpi-sub">近 7 日累计会话</div>
+            </div>
+            <div class="analytics-kpi-card">
+              <div class="analytics-kpi-label">近 30 天总访问量</div>
+              <div class="analytics-kpi-num" id="kpiMonthVisits">0</div>
+              <div class="analytics-kpi-sub">近 30 日累计会话</div>
+            </div>
+          </div>
+
+          <!-- 每日访问量热力图小格子日历（近 26 周 / 半年） -->
+          <div class="heatmap-wrap" id="heatmapWrap">
+            <div class="heatmap-inner">
+              <div class="heatmap-months" id="heatmapMonths"></div>
+              <div class="heatmap-body">
+                <div class="heatmap-weekdays">
+                  <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+                </div>
+                <div class="heatmap-grid" id="heatmapGrid"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="heatmap-footer">
+            <span>鼠标悬停小格子查看具体日期与访问量，点击格子可筛选该日详细 IP 记录</span>
+            <div class="heatmap-legend">
+              <span>少</span>
+              <span class="hm-legend-box hm-lv0"></span>
+              <span class="hm-legend-box hm-lv1"></span>
+              <span class="hm-legend-box hm-lv2"></span>
+              <span class="hm-legend-box hm-lv3"></span>
+              <span class="hm-legend-box hm-lv4"></span>
+              <span>多</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 详细访问记录（查看 IP 与精确访问时间） -->
+        <section class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+            <div>
+              <strong style="font-size: 16px;">访问详细信息（IP 与访问时间）</strong>
+              <span id="logFilterLabel" style="font-size: 12.5px; color: #1a56db; font-weight: 700; margin-left: 8px;">全部近期记录</span>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+              <input
+                id="logSearchInput"
+                type="text"
+                placeholder="搜索 IP 或客户名称..."
+                style="border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 6px 10px; font-size: 13px; background: #f8fafc; width: 170px;"
+              />
+              <button class="btn btn-ghost" id="btnLogFilterToday" type="button" style="padding: 6px 10px; font-size: 12.5px;">仅看今日</button>
+              <button class="btn btn-ghost" id="btnLogFilterAll" type="button" style="padding: 6px 10px; font-size: 12.5px;">查看全部</button>
+            </div>
+          </div>
+
+          <div class="visit-log-table-wrap">
+            <table class="visit-log-table">
+              <thead>
+                <tr>
+                  <th>访问时间（精确到秒）</th>
+                  <th>访客 IP</th>
+                  <th>登录账号 / 称呼</th>
+                  <th>角色</th>
+                  <th>来源 / 归属地</th>
+                </tr>
+              </thead>
+              <tbody id="visitLogTbody">
+                <tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:24px;">暂无访问记录</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- ==================== Tab 3：统一账号与权限管理（管理员 + 只读客户） ==================== -->
       <div id="panelClients" style="display: none;">
         <section class="card">
           <strong style="font-size: 16px; display: block; margin-bottom: 12px;">新增系统账号（可分配为「只读客户」或「管理员」）</strong>
@@ -311,11 +432,15 @@
     </div>
   </div>
 
-  <script src="./data/published-enc-fallback.js?v=20261221-1"></script>
-  <script src="./assets/xlsx-reader.js?v=20261221-1"></script>
-  <script src="./assets/doc-reader.js?v=20261221-1"></script>
-  <script src="./assets/crypto.js?v=20261221-1"></script>
-  <script src="./assets/common.js?v=20261221-1"></script>
-  <script src="./assets/admin.js?v=20261221-1"></script>
+  <!-- 热力图鼠标悬停浮层 -->
+  <div class="heatmap-tooltip" id="heatmapTooltip"></div>
+
+  <script src="./data/published-enc-fallback.js?v=20261223-1"></script>
+  <script src="./assets/xlsx-reader.js?v=20261223-1"></script>
+  <script src="./assets/doc-reader.js?v=20261223-1"></script>
+  <script src="./assets/crypto.js?v=20261223-1"></script>
+  <script src="./assets/common.js?v=20261223-1"></script>
+  <script src="./assets/analytics.js?v=20261223-1"></script>
+  <script src="./assets/admin.js?v=20261223-1"></script>
 </body>
 </html>
