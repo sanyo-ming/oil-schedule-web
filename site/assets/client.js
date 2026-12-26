@@ -217,34 +217,67 @@
   }
 
   function getOverallBadgeForFuel(slots, isToday, nowSlot) {
-    if (isToday) {
-      const curKey = slots[nowSlot] || 'off';
-      const meta = HOUR_STATUS[curKey] || HOUR_STATUS.off;
-      return {
-        label: `当前 ${meta.label}`,
-        badgeClass: meta.badgeClass,
-        cardStatusClass:
-          curKey === 'stopped' ? 'status-paused' : curKey === 'warning' ? 'status-limited' : 'status-normal'
-      };
-    }
-
     const hasNormal = slots.includes('normal');
     const hasWarning = slots.includes('warning');
     const hasStopped = slots.includes('stopped');
 
+    const statusToCardClass = (k) => {
+      if (k === 'stopped') return 'status-paused';
+      if (k === 'warning') return 'status-limited';
+      if (k === 'normal') return 'status-normal';
+      return 'status-off';
+    };
+
+    if (isToday) {
+      const curKey = slots[nowSlot] || 'off';
+      const curMeta = HOUR_STATUS[curKey] || HOUR_STATUS.off;
+      // 外边框严格反映当前半小时时间段的实时状态（绿/黄/红/灰）
+      const cardStatusClass = statusToCardClass(curKey);
+
+      // 右上角徽章保留全天异常警告（如今天有停发/预警，即便当前是绿色时段也保留红/黄提醒）
+      if (hasStopped && !hasNormal && !hasWarning) {
+        return { label: '全天卸船停发', badgeClass: 'badge-stopped', cardStatusClass, curLabel: curMeta.label };
+      }
+      if (hasStopped) {
+        return {
+          label: curKey === 'stopped' ? '当前卸船停发' : '今日有停发',
+          badgeClass: 'badge-stopped',
+          cardStatusClass,
+          curLabel: curMeta.label
+        };
+      }
+      if (hasWarning) {
+        return {
+          label: curKey === 'warning' ? '当前库存预警' : '今日有预警',
+          badgeClass: 'badge-warning',
+          cardStatusClass,
+          curLabel: curMeta.label
+        };
+      }
+      if (hasNormal) {
+        return {
+          label: curKey === 'normal' ? '当前正常发货' : '当前非作业',
+          badgeClass: curKey === 'normal' ? 'badge-normal' : 'badge-off',
+          cardStatusClass,
+          curLabel: curMeta.label
+        };
+      }
+      return { label: '全天非作业', badgeClass: 'badge-off', cardStatusClass: 'status-off', curLabel: curMeta.label };
+    }
+
     if (hasStopped && !hasNormal && !hasWarning) {
-      return { label: '全天卸船停发', badgeClass: 'badge-stopped', cardStatusClass: 'status-paused' };
+      return { label: '全天卸船停发', badgeClass: 'badge-stopped', cardStatusClass: 'status-paused', curLabel: '' };
     }
     if (hasStopped) {
-      return { label: '部分时段停发', badgeClass: 'badge-stopped', cardStatusClass: 'status-paused' };
+      return { label: '部分时段停发', badgeClass: 'badge-stopped', cardStatusClass: 'status-paused', curLabel: '' };
     }
     if (hasWarning) {
-      return { label: '部分时段预警', badgeClass: 'badge-warning', cardStatusClass: 'status-limited' };
+      return { label: '部分时段预警', badgeClass: 'badge-warning', cardStatusClass: 'status-limited', curLabel: '' };
     }
     if (hasNormal) {
-      return { label: '正常发货', badgeClass: 'badge-normal', cardStatusClass: 'status-normal' };
+      return { label: '正常发货', badgeClass: 'badge-normal', cardStatusClass: 'status-normal', curLabel: '' };
     }
-    return { label: '全天非作业', badgeClass: 'badge-off', cardStatusClass: '' };
+    return { label: '全天非作业', badgeClass: 'badge-off', cardStatusClass: 'status-off', curLabel: '' };
   }
 
   function renderLegendBar(daySchedule) {
@@ -333,7 +366,7 @@
 
               <div class="pickup-time-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                 <div>
-                  <div class="pickup-label">${isToday ? `可发油时段（当前 ${nowRangeLabel} 已框出）` : (state.selectedDay === 'dayAfter' ? '后天可发油时段' : '明天可发油时段')}</div>
+                  <div class="pickup-label">${isToday ? `可发油时段（当前 ${nowRangeLabel} · ${escapeHtml(badge.curLabel)}）` : (state.selectedDay === 'dayAfter' ? '后天可发油时段' : '明天可发油时段')}</div>
                   <div class="pickup-value" style="font-size: 15px;">${escapeHtml(sum.dispatchableText)}</div>
                 </div>
                 <div class="expanded-counts-strip">
@@ -432,7 +465,7 @@
           </div>
 
           <div class="pickup-time-box">
-            <div class="pickup-label">${isToday ? `可发油时段（当前 ${nowRangeLabel}）` : (state.selectedDay === 'dayAfter' ? '后天可发油时段' : '明天可发油时段')}</div>
+            <div class="pickup-label">${isToday ? `可发油时段（当前 ${nowRangeLabel} · ${escapeHtml(badge.curLabel)}）` : (state.selectedDay === 'dayAfter' ? '后天可发油时段' : '明天可发油时段')}</div>
             <div class="pickup-value" style="font-size: 14.5px;">${escapeHtml(sum.dispatchableText)}</div>
           </div>
 

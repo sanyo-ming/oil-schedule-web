@@ -353,17 +353,27 @@ body {
 }
 
 .fuel-item.status-normal {
+  border-color: #a7f3d0;
   border-left: 4px solid #10b981;
+  background: #ffffff;
 }
 
 .fuel-item.status-limited {
+  border-color: #fde68a;
   border-left: 4px solid #f59e0b;
   background: #fffdf7;
 }
 
 .fuel-item.status-paused {
+  border-color: #fecaca;
   border-left: 4px solid #ef4444;
   background: #fff9f9;
+}
+
+.fuel-item.status-off {
+  border-color: #cbd5e1;
+  border-left: 4px solid #94a3b8;
+  background: #f8fafc;
 }
 
 .fuel-top {
