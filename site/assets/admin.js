@@ -551,25 +551,30 @@
   function getRelativeDayLabel(dateStr) {
     const todayStr = getBeijingNow(0).dateStr;
     const tomorrowStr = getBeijingNow(1).dateStr;
-    if (dateStr === todayStr) return '当日';
-    if (dateStr === tomorrowStr) return '次日';
+    const dayAfterStr = getBeijingNow(2).dateStr;
+    if (dateStr === todayStr) return '今天';
+    if (dateStr === tomorrowStr) return '明天';
+    if (dateStr === dayAfterStr) return '后天';
     return dateStr < todayStr ? '历史日期' : '未来日期';
   }
 
   function updateDateSelectionUI(mode, extraNote) {
     const today = getBeijingNow(0);
     const tomorrow = getBeijingNow(1);
+    const dayAfter = getBeijingNow(2);
     const schedules = (state.sourceData && state.sourceData.schedules) || {};
     const curDate = state.currentDate;
     const relLabel = getRelativeDayLabel(curDate);
     const shortCn = formatDateCn(curDate);
 
-    // 1. 更新当日 / 次日快捷卡片的高亮与状态徽章
+    // 1. 更新今天 / 明天 / 后天快捷卡片的高亮与状态徽章
     document.getElementById('adminTodayDateText').textContent = `${today.dateStr} (${today.weekday})`;
     document.getElementById('adminTomorrowDateText').textContent = `${tomorrow.dateStr} (${tomorrow.weekday})`;
+    document.getElementById('adminDayAfterDateText').textContent = `${dayAfter.dateStr} (${dayAfter.weekday})`;
 
     const todayPublished = Boolean(schedules[today.dateStr]);
     const tomorrowPublished = Boolean(schedules[tomorrow.dateStr]);
+    const dayAfterPublished = Boolean(schedules[dayAfter.dateStr]);
 
     const todayBadge = document.getElementById('adminTodayBadge');
     todayBadge.textContent = todayPublished ? '已发布' : '未发布';
@@ -587,8 +592,21 @@
       tomorrowBadge.className = 'status-badge badge-off';
     }
 
+    const dayAfterBadge = document.getElementById('adminDayAfterBadge');
+    if (dayAfterPublished) {
+      dayAfterBadge.textContent = '已发布';
+      dayAfterBadge.className = 'status-badge badge-normal';
+    } else if (curDate === dayAfter.dateStr && mode === 'draft') {
+      dayAfterBadge.textContent = '草稿待15:00';
+      dayAfterBadge.className = 'status-badge badge-warning';
+    } else {
+      dayAfterBadge.textContent = '未发布·新建';
+      dayAfterBadge.className = 'status-badge badge-off';
+    }
+
     document.getElementById('btnPickToday').classList.toggle('active', curDate === today.dateStr);
     document.getElementById('btnPickTomorrow').classList.toggle('active', curDate === tomorrow.dateStr);
+    document.getElementById('btnPickDayAfter').classList.toggle('active', curDate === dayAfter.dateStr);
 
     // 2. 渲染已发布日期快捷切换胶囊（方便一键切到任意已发布日期实时修改）
     const pubDates = Object.keys(schedules).sort().reverse();
@@ -598,7 +616,8 @@
         `<span style="font-size:12px; color:#64748b; font-weight:600;">已发布排班（点选读取修改）：</span>` +
         pubDates
           .map((d) => {
-            const tag = d === today.dateStr ? '当日' : d === tomorrow.dateStr ? '次日' : '';
+            const tag =
+              d === today.dateStr ? '今天' : d === tomorrow.dateStr ? '明天' : d === dayAfter.dateStr ? '后天' : '';
             return `<button type="button" class="pub-date-chip ${d === curDate ? 'active' : ''}" data-pick-date="${escapeHtml(d)}">${escapeHtml(d)}${tag ? '·' + tag : ''}</button>`;
           })
           .join('');
@@ -1419,6 +1438,9 @@
     // 日期与模板
     document.getElementById('editDate').addEventListener('change', (e) => {
       if (e.target.value) loadScheduleForDate(e.target.value);
+    });
+    document.getElementById('btnPickDayAfter').addEventListener('click', () => {
+      loadScheduleForDate(getBeijingNow(2).dateStr);
     });
     document.getElementById('btnPickTomorrow').addEventListener('click', () => {
       loadScheduleForDate(getBeijingNow(1).dateStr);

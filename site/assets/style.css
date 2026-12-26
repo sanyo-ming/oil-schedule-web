@@ -117,14 +117,14 @@ body {
   transform: scale(0.97);
 }
 
-/* 当日 / 次日 分段切换卡 */
+/* 当日 / 次日 / 后日 三日分段切换卡 */
 .day-switch-card {
   background: var(--card);
   border-radius: var(--radius-lg);
-  padding: 8px;
+  padding: 6px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
   box-shadow: var(--shadow-md);
   margin-bottom: 16px;
 }
@@ -133,7 +133,7 @@ body {
   border: none;
   background: transparent;
   border-radius: 13px;
-  padding: 12px 10px;
+  padding: 10px 6px;
   cursor: pointer;
   text-align: center;
   transition: all 0.18s ease;
@@ -147,12 +147,13 @@ body {
 }
 
 .day-tab-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .day-tab-date {
@@ -1809,9 +1810,15 @@ body {
 /* ==================== 管理员排班日期选择与状态横幅 ==================== */
 .admin-day-cards {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
   margin-bottom: 12px;
+}
+
+@media (max-width: 520px) {
+  .admin-day-cards {
+    grid-template-columns: 1fr;
+  }
 }
 
 .admin-day-card {

@@ -29,7 +29,7 @@
     role: 'customer',
     clientName: '',
     credentials: null,
-    selectedDay: 'today', // 'today' | 'tomorrow'
+    selectedDay: 'today', // 'today' | 'tomorrow' | 'dayAfter'
     selectedDepot: 'all',
     viewMode: 'cards', // 'cards' | 'matrix'
     countdownTimer: null,
@@ -159,30 +159,40 @@
   }
 
   function getTargetDateStr(dayKey) {
-    return getBeijingNow(dayKey === 'tomorrow' ? 1 : 0).dateStr;
+    if (dayKey === 'tomorrow') return getBeijingNow(1).dateStr;
+    if (dayKey === 'dayAfter') return getBeijingNow(2).dateStr;
+    return getBeijingNow(0).dateStr;
   }
 
   function updateTabs() {
     const today = getBeijingNow(0);
     const tomorrow = getBeijingNow(1);
+    const dayAfter = getBeijingNow(2);
     const schedules = (state.data && state.data.schedules) || {};
     const hasToday = Boolean(schedules[today.dateStr]);
     const hasTomorrow = Boolean(schedules[tomorrow.dateStr]);
+    const hasDayAfter = Boolean(schedules[dayAfter.dateStr]);
     const publishTimeText = (state.data && state.data.publishTimeText) || '15:00';
 
     document.getElementById('dateToday').textContent = `${today.mdStr} ${today.weekday}`;
     document.getElementById('dateTomorrow').textContent = `${tomorrow.mdStr} ${tomorrow.weekday}`;
+    document.getElementById('dateDayAfter').textContent = `${dayAfter.mdStr} ${dayAfter.weekday}`;
 
     const tagToday = document.getElementById('tagToday');
-    tagToday.textContent = hasToday ? '可查询' : '待更新';
+    tagToday.textContent = hasToday ? '已发布' : '待更新';
     tagToday.className = hasToday ? 'tab-mini-tag' : 'tab-mini-tag wait';
 
     const tagTomorrow = document.getElementById('tagTomorrow');
     tagTomorrow.textContent = hasTomorrow ? '已发布' : `${publishTimeText}发布`;
     tagTomorrow.className = hasTomorrow ? 'tab-mini-tag' : 'tab-mini-tag wait';
 
+    const tagDayAfter = document.getElementById('tagDayAfter');
+    tagDayAfter.textContent = hasDayAfter ? '已发布' : '待发布';
+    tagDayAfter.className = hasDayAfter ? 'tab-mini-tag' : 'tab-mini-tag wait';
+
     document.getElementById('tabToday').classList.toggle('day-tab-active', state.selectedDay === 'today');
     document.getElementById('tabTomorrow').classList.toggle('day-tab-active', state.selectedDay === 'tomorrow');
+    document.getElementById('tabDayAfter').classList.toggle('day-tab-active', state.selectedDay === 'dayAfter');
   }
 
   function computeCountdownTo1500() {
@@ -323,7 +333,7 @@
 
               <div class="pickup-time-box" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                 <div>
-                  <div class="pickup-label">${isToday ? `可发油时段（当前 ${nowRangeLabel} 已框出）` : '次日可发油时段'}</div>
+                  <div class="pickup-label">${isToday ? `可发油时段（当前 ${nowRangeLabel} 已框出）` : (state.selectedDay === 'dayAfter' ? '后天可发油时段' : '明天可发油时段')}</div>
                   <div class="pickup-value" style="font-size: 15px;">${escapeHtml(sum.dispatchableText)}</div>
                 </div>
                 <div class="expanded-counts-strip">
@@ -422,7 +432,7 @@
           </div>
 
           <div class="pickup-time-box">
-            <div class="pickup-label">${isToday ? `可发油时段（当前 ${nowRangeLabel}）` : '次日可发油时段'}</div>
+            <div class="pickup-label">${isToday ? `可发油时段（当前 ${nowRangeLabel}）` : (state.selectedDay === 'dayAfter' ? '后天可发油时段' : '明天可发油时段')}</div>
             <div class="pickup-value" style="font-size: 14.5px;">${escapeHtml(sum.dispatchableText)}</div>
           </div>
 
@@ -633,7 +643,7 @@
         container.innerHTML = `
           <div class="card pending-card">
             <div class="pending-icon">时</div>
-            <h2 class="pending-title">次日（${escapeHtml(formatDateCn(dateStr))}）提货时间暂未发布</h2>
+            <h2 class="pending-title">明天（${escapeHtml(formatDateCn(dateStr))}）提货时间暂未发布</h2>
             <p class="pending-desc">
               ${escapeHtml(namesText)}次日排班将于每日北京时间 <strong>${escapeHtml(publishTimeText)}</strong> 准时自动发布。
             </p>
@@ -644,11 +654,19 @@
           const pill = document.getElementById('countdownPill');
           if (pill) pill.textContent = computeCountdownTo1500();
         }, 1000);
+      } else if (state.selectedDay === 'dayAfter') {
+        container.innerHTML = `
+          <div class="card pending-card">
+            <div class="pending-icon">预</div>
+            <h2 class="pending-title">后天（${escapeHtml(formatDateCn(dateStr))}）提货时间暂未发布</h2>
+            <p class="pending-desc">管理员发布后天排班计划后，将在此第一时间开放查询。</p>
+          </div>
+        `;
       } else {
         container.innerHTML = `
           <div class="card pending-card">
             <div class="pending-icon">查</div>
-            <h2 class="pending-title">当日（${escapeHtml(formatDateCn(dateStr))}）发货数据暂未录入</h2>
+            <h2 class="pending-title">今天（${escapeHtml(formatDateCn(dateStr))}）发货数据暂未录入</h2>
             <p class="pending-desc">请联系调度负责人更新当日排班，或点击右上角刷新重试。</p>
           </div>
         `;
@@ -803,6 +821,13 @@
 
     document.getElementById('tabTomorrow').addEventListener('click', () => {
       state.selectedDay = 'tomorrow';
+      updateTabs();
+      renderDepotFilterBar();
+      renderMain();
+    });
+
+    document.getElementById('tabDayAfter').addEventListener('click', () => {
+      state.selectedDay = 'dayAfter';
       updateTabs();
       renderDepotFilterBar();
       renderMain();

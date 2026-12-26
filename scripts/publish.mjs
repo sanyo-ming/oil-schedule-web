@@ -45,7 +45,8 @@ async function main() {
 
   const today = getBeijingDate(0);
   const tomorrow = getBeijingDate(1);
-  const targetDates = [today.dateStr, tomorrow.dateStr];
+  const dayAfter = getBeijingDate(2);
+  const targetDates = [today.dateStr, tomorrow.dateStr, dayAfter.dateStr];
 
   if (!fs.existsSync(CLIENTS_VAULT_PATH)) {
     throw new Error('未找到 vault/clients.enc.json，请先在管理员后台保存一次客户白名单。');

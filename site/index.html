@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>油库提货时间查询</title>
-  <link rel="stylesheet" href="./assets/style.css?v=20261223-1" />
+  <link rel="stylesheet" href="./assets/style.css?v=20261226-1" />
 </head>
 <body>
   <div class="page-shell">
@@ -95,11 +95,11 @@
           </div>
         </div>
 
-        <!-- 当日 / 次日切换 -->
-        <nav class="day-switch-card" aria-label="日期切换">
+        <!-- 今天 / 明天 / 后天 三日切换 -->
+        <nav class="day-switch-card" aria-label="三日日期切换">
           <button class="day-tab day-tab-active" id="tabToday" type="button" data-day="today">
             <div class="day-tab-title">
-              <span>当日发货</span>
+              <span>今天</span>
               <span class="tab-mini-tag" id="tagToday">可查询</span>
             </div>
             <div class="day-tab-date" id="dateToday">--</div>
@@ -107,10 +107,18 @@
 
           <button class="day-tab" id="tabTomorrow" type="button" data-day="tomorrow">
             <div class="day-tab-title">
-              <span>次日提货</span>
+              <span>明天</span>
               <span class="tab-mini-tag wait" id="tagTomorrow">15:00发布</span>
             </div>
             <div class="day-tab-date" id="dateTomorrow">--</div>
+          </button>
+
+          <button class="day-tab" id="tabDayAfter" type="button" data-day="dayAfter">
+            <div class="day-tab-title">
+              <span>后天</span>
+              <span class="tab-mini-tag wait" id="tagDayAfter">待发布</span>
+            </div>
+            <div class="day-tab-date" id="dateDayAfter">--</div>
           </button>
         </nav>
 
@@ -155,10 +163,10 @@
     </div>
   </div>
 
-  <script src="./data/published-enc-fallback.js?v=20261223-1"></script>
-  <script src="./assets/crypto.js?v=20261223-1"></script>
-  <script src="./assets/common.js?v=20261223-1"></script>
-  <script src="./assets/analytics.js?v=20261223-1"></script>
-  <script src="./assets/client.js?v=20261223-1"></script>
+  <script src="./data/published-enc-fallback.js?v=20261226-1"></script>
+  <script src="./assets/crypto.js?v=20261226-1"></script>
+  <script src="./assets/common.js?v=20261226-1"></script>
+  <script src="./assets/analytics.js?v=20261226-1"></script>
+  <script src="./assets/client.js?v=20261226-1"></script>
 </body>
 </html>

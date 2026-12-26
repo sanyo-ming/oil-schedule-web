@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>管理员排班与客户权限台 · 油库提货时间</title>
-  <link rel="stylesheet" href="./assets/style.css?v=20261223-1" />
+  <link rel="stylesheet" href="./assets/style.css?v=20261226-1" />
 </head>
 <body>
   <div class="page-shell">
@@ -123,7 +123,7 @@
           <div class="admin-day-cards">
             <button class="admin-day-card" id="btnPickToday" type="button">
               <div class="admin-day-card-top">
-                <span class="admin-day-card-title">当日排班</span>
+                <span class="admin-day-card-title">今天排班</span>
                 <span class="status-badge badge-off" id="adminTodayBadge">--</span>
               </div>
               <div class="admin-day-card-date" id="adminTodayDateText">--</div>
@@ -131,10 +131,18 @@
 
             <button class="admin-day-card active" id="btnPickTomorrow" type="button">
               <div class="admin-day-card-top">
-                <span class="admin-day-card-title">次日排班</span>
+                <span class="admin-day-card-title">明天排班</span>
                 <span class="status-badge badge-off" id="adminTomorrowBadge">--</span>
               </div>
               <div class="admin-day-card-date" id="adminTomorrowDateText">--</div>
+            </button>
+
+            <button class="admin-day-card" id="btnPickDayAfter" type="button">
+              <div class="admin-day-card-top">
+                <span class="admin-day-card-title">后天排班</span>
+                <span class="status-badge badge-off" id="adminDayAfterBadge">--</span>
+              </div>
+              <div class="admin-day-card-date" id="adminDayAfterDateText">--</div>
             </button>
           </div>
 
@@ -435,12 +443,12 @@
   <!-- 热力图鼠标悬停浮层 -->
   <div class="heatmap-tooltip" id="heatmapTooltip"></div>
 
-  <script src="./data/published-enc-fallback.js?v=20261223-1"></script>
-  <script src="./assets/xlsx-reader.js?v=20261223-1"></script>
-  <script src="./assets/doc-reader.js?v=20261223-1"></script>
-  <script src="./assets/crypto.js?v=20261223-1"></script>
-  <script src="./assets/common.js?v=20261223-1"></script>
-  <script src="./assets/analytics.js?v=20261223-1"></script>
-  <script src="./assets/admin.js?v=20261223-1"></script>
+  <script src="./data/published-enc-fallback.js?v=20261226-1"></script>
+  <script src="./assets/xlsx-reader.js?v=20261226-1"></script>
+  <script src="./assets/doc-reader.js?v=20261226-1"></script>
+  <script src="./assets/crypto.js?v=20261226-1"></script>
+  <script src="./assets/common.js?v=20261226-1"></script>
+  <script src="./assets/analytics.js?v=20261226-1"></script>
+  <script src="./assets/admin.js?v=20261226-1"></script>
 </body>
 </html>
