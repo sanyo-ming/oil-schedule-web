@@ -289,8 +289,9 @@
   // ==================== GitHub Contents API ====================
   async function ghGetFile(path) {
     const { repo, branch, token } = getConn();
-    const url = `https://api.github.com/repos/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`;
+    const url = `https://api.github.com/repos/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}&_t=${Date.now()}`;
     const res = await fetch(url, {
+      cache: 'no-store',
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json'
@@ -308,34 +309,43 @@
     };
   }
 
-  async function ghPutFile(path, contentStr, commitMessage) {
+  async function ghPutFile(path, contentStr, commitMessage, maxRetries = 2) {
     const { repo, branch, token } = getConn();
-    const existing = await ghGetFile(path);
     const url = `https://api.github.com/repos/${repo}/contents/${path}`;
-    const body = {
-      message: commitMessage,
-      content: utf8ToBase64(contentStr),
-      branch
-    };
-    if (existing && existing.sha) {
-      body.sha = existing.sha;
-    }
 
-    const res = await fetch(url, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(body)
-    });
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      const existing = await ghGetFile(path);
+      const body = {
+        message: commitMessage,
+        content: utf8ToBase64(contentStr),
+        branch
+      };
+      if (existing && existing.sha) {
+        body.sha = existing.sha;
+      }
 
-    if (!res.ok) {
+      const res = await fetch(url, {
+        method: 'PUT',
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+      });
+
+      if (res.ok) {
+        return res.json();
+      }
+
       const errBody = await res.json().catch(() => ({}));
+      if (res.status === 409 && attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        continue;
+      }
       throw new Error(errBody.message || `写入失败 (${res.status})`);
     }
-    return res.json();
   }
 
   function setBusy(isBusy) {
